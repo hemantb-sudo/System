@@ -1856,7 +1856,42 @@
         .ea-sp-row.locked input{accent-color:#9ca3af}
         .ea-sp-row-tag{font-size:9.5px;font-weight:700;color:#059669;background:#ecfdf5;border-radius:4px;padding:1px 5px;margin-left:auto}
         .ea-sp-row-tag.addon{color:#2563eb;background:#eff6ff}
-        .ea-fi-row{display:flex;align-items:center;justify-content:space-between;padding:7px 0;font-size:12px;color:#374151}
+        /* ── Review Feature Changes drawer — wider + more guided than a plain checklist,
+               built so someone with no product background can tell at a glance what
+               they're keeping vs. losing and fix it in one click ── */
+        .ea-fi-wide{width:860px !important}
+        .ea-fi-toolbar{position:sticky;top:0;z-index:2;background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:14px 16px;margin-bottom:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+        .ea-fi-toolbar-text{flex:1;min-width:180px}
+        .ea-fi-toolbar-count{font-size:14px;font-weight:700;color:#1e40af}
+        .ea-fi-toolbar-hint{font-size:11.5px;color:#3b82f6;margin-top:1px}
+        .ea-fi-toolbar-actions{display:flex;gap:8px}
+        .ea-fi-btn{padding:8px 16px;border-radius:8px;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit;border:1.5px solid transparent;white-space:nowrap}
+        .ea-fi-btn-keep{background:#059669;color:#fff}
+        .ea-fi-btn-keep:hover{background:#047857}
+        .ea-fi-btn-remove{background:#fff;color:#dc2626;border-color:#fecaca}
+        .ea-fi-btn-remove:hover{background:#fef2f2}
+        .ea-fi-group{background:#fff;border:1.5px solid #e5e9f2;border-radius:12px;margin-bottom:12px;overflow:hidden;transition:border-color .15s}
+        .ea-fi-group.all-kept{border-left:4px solid #22c55e}
+        .ea-fi-group.all-removed{border-left:4px solid #d1d5db}
+        .ea-fi-group.mixed{border-left:4px solid #f59e0b}
+        .ea-fi-group-hd{padding:13px 16px;display:flex;align-items:center;gap:10px;background:#fafbff;border-bottom:1px solid #f0f2f7}
+        .ea-fi-group-name{font-size:13px;font-weight:700;color:#111827;flex:1}
+        .ea-fi-group-count{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:20px;white-space:nowrap}
+        .ea-fi-group-count.full{background:#ecfdf5;color:#059669}
+        .ea-fi-group-count.none{background:#f3f4f6;color:#9ca3af}
+        .ea-fi-group-count.part{background:#fffbeb;color:#b45309}
+        .ea-fi-group-links{display:flex;gap:4px;font-size:11px;font-weight:600;flex-shrink:0}
+        .ea-fi-group-links a{color:#2563eb;cursor:pointer;text-decoration:none;padding:3px 7px;border-radius:6px}
+        .ea-fi-group-links a:hover{background:#eff6ff;text-decoration:underline}
+        .ea-fi-group-links span{color:#d1d5db}
+        .ea-fi-row{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:10px 16px;font-size:12.5px;color:#374151;border-bottom:1px solid #f6f7f9}
+        .ea-fi-row:last-child{border-bottom:none}
+        .ea-fi-row:hover{background:#fafbff}
+        .ea-fi-row-state{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:20px;width:56px;text-align:center;flex-shrink:0}
+        .ea-fi-row-state.on{background:#ecfdf5;color:#059669}
+        .ea-fi-row-state.off{background:#f3f4f6;color:#9ca3af}
+        .ea-fi-row-main{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
+        .ea-fi-row-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         .ea-limit-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
         .ea-limit-head-sub{font-size:11.5px;color:#9ca3af}
         .ea-limit-card{background:#fff;border:1px solid #e5e9f2;border-radius:12px;padding:16px 20px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,0.04)}

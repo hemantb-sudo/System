@@ -7146,7 +7146,7 @@
         ea_fiDiff = diff;
         ea_fiToggles = {};
         diff.forEach(function(d) { ea_fiToggles[d.featureLabel + ':' + d.subIndex] = true; });
-        document.getElementById('ea-fi-sub').textContent = tier + ' (' + tab.name + ') offers fewer features than this account currently has. Leave the toggle on to keep a feature as an add-on, or turn it off to let it be disabled.';
+        document.getElementById('ea-fi-sub').textContent = 'Switching to ' + tier + ' (' + tab.name + ') removes some features this account already uses. For each one below, choose whether to keep it or let it go.';
         eaRenderFeatureImpactBody();
         document.getElementById('ea-fi-overlay').style.display = 'block';
         document.getElementById('ea-fi-drawer').style.display = 'flex';
@@ -7160,22 +7160,51 @@
         ea_fiToggles[key] = !ea_fiToggles[key];
         eaRenderFeatureImpactBody();
     }
+    // "Keep" / "Remove" apply to every affected feature at once — the big, obvious choice for
+    // someone who just wants "give the account everything it already had" or "just use the new
+    // plan as-is" without reading the list line by line.
+    function eaToggleFiAll(value) {
+        Object.keys(ea_fiToggles).forEach(function(k) { ea_fiToggles[k] = value; });
+        eaRenderFeatureImpactBody();
+    }
+    // Same idea, scoped to one module — for "keep everything in Lead Management but not the rest".
+    function eaToggleFiGroup(label, value) {
+        ea_fiDiff.forEach(function(d) { if (d.featureLabel === label) ea_fiToggles[label + ':' + d.subIndex] = value; });
+        eaRenderFeatureImpactBody();
+    }
     function eaRenderFeatureImpactBody() {
         var groups = {};
         ea_fiDiff.forEach(function(d) { (groups[d.featureLabel] = groups[d.featureLabel] || []).push(d); });
-        var h = Object.keys(groups).map(function(label) {
+        var totalKept = Object.keys(ea_fiToggles).filter(function(k) { return ea_fiToggles[k]; }).length;
+        var total = ea_fiDiff.length;
+        var h = '<div class="ea-fi-toolbar">' +
+            '<div class="ea-fi-toolbar-text"><div class="ea-fi-toolbar-count">' + totalKept + ' of ' + total + ' feature' + (total > 1 ? 's' : '') + ' will stay enabled</div><div class="ea-fi-toolbar-hint">Use the buttons for a quick choice, or flip individual switches below.</div></div>' +
+            '<div class="ea-fi-toolbar-actions">' +
+                '<button type="button" class="ea-fi-btn ea-fi-btn-keep" onclick="eaToggleFiAll(true)">Keep All</button>' +
+                '<button type="button" class="ea-fi-btn ea-fi-btn-remove" onclick="eaToggleFiAll(false)">Remove All</button>' +
+            '</div></div>';
+        h += Object.keys(groups).map(function(label) {
             var items = groups[label];
             var keptCount = items.filter(function(d) { return ea_fiToggles[label + ':' + d.subIndex]; }).length;
-            return '<div class="ea-sp-feat"><div class="ea-sp-feat-hd" style="cursor:default;"><span>' + label + '</span><span class="ea-sp-feat-count">' + keptCount + ' / ' + items.length + ' kept</span></div><div class="ea-sp-feat-body">' +
+            var groupState = keptCount === items.length ? 'all-kept' : keptCount === 0 ? 'all-removed' : 'mixed';
+            var countCls = keptCount === items.length ? 'full' : keptCount === 0 ? 'none' : 'part';
+            return '<div class="ea-fi-group ' + groupState + '">' +
+                '<div class="ea-fi-group-hd">' +
+                    '<span class="ea-fi-group-name">' + label + '</span>' +
+                    '<span class="ea-fi-group-count ' + countCls + '">' + keptCount + ' / ' + items.length + ' kept</span>' +
+                    '<span class="ea-fi-group-links"><a onclick="eaToggleFiGroup(\'' + label.replace(/'/g, "\\'") + '\', true)">Select all</a><span>|</span><a onclick="eaToggleFiGroup(\'' + label.replace(/'/g, "\\'") + '\', false)">Deselect all</a></span>' +
+                '</div>' +
                 items.map(function(d) {
                     var key = label + ':' + d.subIndex;
                     var on = !!ea_fiToggles[key];
-                    return '<div class="ea-fi-row"><span>' + d.subName + '</span><label class="ea-toggle"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="eaToggleFiRow(\'' + key + '\')"><span class="ea-tg-track"></span></label></div>';
-                }).join('') + '</div></div>';
+                    return '<div class="ea-fi-row">' +
+                        '<div class="ea-fi-row-main"><span class="ea-fi-row-state ' + (on ? 'on' : 'off') + '">' + (on ? 'Keep' : 'Remove') + '</span><span class="ea-fi-row-name">' + d.subName + '</span></div>' +
+                        '<label class="ea-toggle"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="eaToggleFiRow(\'' + key + '\')"><span class="ea-tg-track"></span></label>' +
+                    '</div>';
+                }).join('') + '</div>';
         }).join('');
         document.getElementById('ea-fi-body').innerHTML = h;
-        var totalKept = Object.keys(ea_fiToggles).filter(function(k) { return ea_fiToggles[k]; }).length;
-        document.getElementById('ea-fi-count').textContent = totalKept + ' of ' + ea_fiDiff.length + ' feature' + (ea_fiDiff.length > 1 ? 's' : '') + ' kept as add-ons';
+        document.getElementById('ea-fi-count').textContent = totalKept + ' of ' + total + ' feature' + (total > 1 ? 's' : '') + ' kept as add-ons';
     }
     function eaApplyFeatureImpact() {
         if (!ea_pendingPlan) return;
