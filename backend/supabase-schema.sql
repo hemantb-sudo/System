@@ -178,6 +178,23 @@ CREATE TABLE IF NOT EXISTS wf_pending_runs (
   next_step_index INTEGER NOT NULL
 );
 
+-- ── Manage Accounts / Account Setup ──────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS acct_accounts (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  account_manager TEXT DEFAULT '',
+  vertical        TEXT DEFAULT '',
+  package         TEXT DEFAULT '',
+  plan            TEXT DEFAULT '',
+  associate_spoc  TEXT DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'On-Boarded',   -- On-Boarded | In-Process | Churned | Deleted
+  created_by      TEXT DEFAULT 'NA',
+  data            JSONB NOT NULL DEFAULT '{}',           -- full ea_data blob: account details, limits, planOverrides, addons
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE SEQUENCE IF NOT EXISTS acct_id_seq START WITH 9000;
+
 -- ── Seed pools ────────────────────────────────────────────────────────────────
 INSERT INTO mets_pools (pool, label, total) VALUES
   ('unallocated',   'Unallocated',   0),

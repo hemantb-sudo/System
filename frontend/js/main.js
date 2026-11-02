@@ -51,7 +51,7 @@
             }
         }
         function openOrgProfile(el) { _showPanel('org-profile-form', 'Organisation Profile', 'acc-general'); }
-        function openManageAccounts() { _showPanel('manage-accounts-view', 'Manage Accounts', 'acc-general'); maEnterFullPage(); }
+        function openManageAccounts() { _showPanel('manage-accounts-view', 'Manage Accounts', 'acc-general'); maEnterFullPage(); maLoadAccounts('On-Boarded'); }
         function openAccountNotification() {
             _showPanel('account-notification-view', 'Account Notification', 'acc-general');
             var instSel = document.querySelector('.institute-selector');
@@ -1181,6 +1181,7 @@
         function switchMaTab(el) {
             el.closest('.ma-tabs').querySelectorAll('.ma-tab').forEach(function(t){ t.classList.remove('active'); });
             el.classList.add('active');
+            maLoadAccounts(el.textContent.trim());
         }
         function toggleRtSection(id) {
             var sec = document.getElementById(id);
@@ -6959,11 +6960,26 @@
         ea_pendingPlan = null; ea_spWorking = null; ea_spOpenFeat = {}; ea_fiDiff = []; ea_fiToggles = {};
         var tabIdx = EA_PACKAGE_DATA.findIndex(function(t) { return t.name === pkg; });
         ea_pkgTab = tabIdx !== -1 ? tabIdx : 1;
+        // Open immediately with whatever's already in hand (session cache, or sane defaults from the
+        // row) so there's no loading flicker, then swap in the persisted record once it arrives —
+        // unless the admin has since closed this account or opened a different one.
         ea_data = _eaAccountStore[accountId] ? Object.assign({}, _eaAccountStore[accountId]) : eaDefaultData(accountName, vertical, pkg, plan);
         document.getElementById('ea-sub').textContent = accountName + ' (#' + accountId + ')';
         document.getElementById('maListView').style.display = 'none';
         document.getElementById('maEditView').classList.add('active');
         eaRenderAll();
+        fetch(API_BASE + '/api/accounts/' + encodeURIComponent(accountId))
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (ea_accountId !== accountId) return; // user navigated away before this resolved
+                var saved = res && res.ok && res.account && res.account.data;
+                if (saved && Object.keys(saved).length) {
+                    _eaAccountStore[accountId] = Object.assign({}, saved);
+                    ea_data = Object.assign({}, saved);
+                    eaRenderAll();
+                }
+            })
+            .catch(function() { /* keep the local/default data already shown */ });
     }
     function closeEditAccountModal() {
         document.getElementById('maEditView').classList.remove('active');
@@ -7388,9 +7404,58 @@
                 if (tr.children[5]) tr.children[5].textContent = ea_data.plan;
             }
         });
+        // Persist in the background — the row already reflects the edit above, so the admin
+        // isn't blocked waiting on the network; _eaAccountStore stays the source of truth if
+        // this request fails, and gets retried the next time this account is saved.
+        fetch(API_BASE + '/api/accounts/' + encodeURIComponent(ea_accountId), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ea_data)
+        }).catch(function() { /* _eaAccountStore already holds this edit; next Save Changes retries it */ });
         closeEditAccountModal();
     }
 
+    function maEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function maRenderRows(accounts) {
+        var tbody = document.getElementById('ma-table-body');
+        var noRes = document.getElementById('ma-no-results-row');
+        Array.prototype.slice.call(tbody.querySelectorAll('tr')).forEach(function(tr) {
+            if (tr.id !== 'ma-no-results-row') tr.remove();
+        });
+        accounts.forEach(function(a) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+                '<td style="color:#6b7280">' + maEsc(a.id) + '</td>' +
+                '<td class="ma-td-name">' + maEsc(a.name) + '</td>' +
+                '<td' + (a.accountManager ? ' style="font-size:12px"' : '') + '>' + maEsc(a.accountManager || '-').replace(/\n/g, '<br>') + '</td>' +
+                '<td>' + maEsc(a.vertical || '-') + '</td>' +
+                '<td>' + maEsc(a.package || '-') + '</td>' +
+                '<td>' + maEsc(a.plan || '-') + '</td>' +
+                '<td>' + maEsc(a.associateSpoc || '-') + '</td>' +
+                '<td><span class="ma-status-badge">Active</span></td>' +
+                '<td>' + maEsc(a.createdBy || 'NA') + '</td>' +
+                '<td><button class="ma-action-btn" onclick="maActionToggle(this,event)">&#8943;</button></td>';
+            tbody.insertBefore(tr, noRes);
+        });
+        var loadingRow = document.getElementById('ma-loading-row');
+        if (loadingRow) loadingRow.remove();
+        maApplyFilter();
+    }
+    var ma_currentStatus = 'On-Boarded';
+    function maLoadAccounts(status) {
+        if (status) ma_currentStatus = status;
+        fetch(API_BASE + '/api/accounts?status=' + encodeURIComponent(ma_currentStatus))
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (data && data.ok) maRenderRows(data.accounts);
+                else maShowLoadError();
+            })
+            .catch(maShowLoadError);
+    }
+    function maShowLoadError() {
+        var loadingRow = document.getElementById('ma-loading-row');
+        if (loadingRow) loadingRow.querySelector('td').textContent = 'Could not load accounts — check your connection and try again.';
+    }
     var ma_search = '';
     function maApplyFilter() {
         var q = ma_search;
@@ -7425,7 +7490,6 @@
             if (input2) { input2.focus(); input2.setSelectionRange(pos, pos); }
         }, 300);
     }
-    var _caNextId = 9000;
     function openCreateAccountModal() {
         document.getElementById('create-account-overlay').style.display = 'block';
         var modal = document.getElementById('create-account-modal');
@@ -7451,42 +7515,31 @@
         var pkg = document.getElementById('ca-package').value;
         var plan = document.getElementById('ca-plan').value;
         var manager = document.getElementById('ca-manager').value.trim() || '-';
+        var submitBtn = document.querySelector('#create-account-modal button[onclick="submitCreateAccount()"]');
+        if (submitBtn) submitBtn.disabled = true;
+        errEl.style.display = 'none';
 
-        var tbody = document.getElementById('ma-table-body');
-        var noRes = document.getElementById('ma-no-results-row');
-        var tr = document.createElement('tr');
-
-        function td(text, opts) {
-            var cell = document.createElement('td');
-            if (opts && opts.style) cell.style.cssText = opts.style;
-            if (opts && opts.className) cell.className = opts.className;
-            cell.textContent = text;
-            return cell;
-        }
-        tr.appendChild(td(String(_caNextId++), { style: 'color:#6b7280' }));
-        tr.appendChild(td(name, { className: 'ma-td-name' }));
-        tr.appendChild(td(manager));
-        tr.appendChild(td(vertical));
-        tr.appendChild(td(pkg));
-        tr.appendChild(td(plan));
-        tr.appendChild(td('-'));
-        var statusTd = document.createElement('td');
-        var badge = document.createElement('span');
-        badge.className = 'ma-status-badge';
-        badge.textContent = 'Active';
-        statusTd.appendChild(badge);
-        tr.appendChild(statusTd);
-        tr.appendChild(td('NA'));
-        var actionTd = document.createElement('td');
-        var actionBtn = document.createElement('button');
-        actionBtn.className = 'ma-action-btn';
-        actionBtn.innerHTML = '&#8943;';
-        actionBtn.onclick = function(e) { maActionToggle(actionBtn, e); };
-        actionTd.appendChild(actionBtn);
-        tr.appendChild(actionTd);
-
-        tbody.insertBefore(tr, noRes);
-        closeCreateAccountModal();
+        fetch(API_BASE + '/api/accounts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, vertical: vertical, package: pkg, plan: plan, accountManager: manager })
+        })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (submitBtn) submitBtn.disabled = false;
+                if (!data || !data.ok) {
+                    errEl.textContent = (data && data.error) || 'Could not create the account. Please try again.';
+                    errEl.style.display = 'block';
+                    return;
+                }
+                closeCreateAccountModal();
+                maLoadAccounts();
+            })
+            .catch(function() {
+                if (submitBtn) submitBtn.disabled = false;
+                errEl.textContent = 'Could not reach the server. Please try again.';
+                errEl.style.display = 'block';
+            });
     }
     window.closeCommLog = function closeCommLog() {
         document.getElementById('comm-log-overlay').style.display = 'none';

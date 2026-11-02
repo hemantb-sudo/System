@@ -1277,6 +1277,125 @@ app.post('/api/agent/chat', async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ── Manage Accounts / Account Setup ─────────────────────────────────────────
+// One row per account. The columns shown in the Manage Accounts table are kept
+// denormalized (name, vertical, package, plan, status, ...) so the list query
+// never has to unpack JSON; everything else the Account Setup wizard edits
+// (account detail fields, limits, package plan overrides, add-on grants) is
+// saved as a single JSONB blob matching the frontend's own `ea_data` shape —
+// the wizard already batches all of that into one object on "Save Changes",
+// so there's no need to normalize it into its own columns.
+const ACCT_MIGRATE = `
+  CREATE TABLE IF NOT EXISTS acct_accounts (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    account_manager TEXT DEFAULT '',
+    vertical        TEXT DEFAULT '',
+    package         TEXT DEFAULT '',
+    plan            TEXT DEFAULT '',
+    associate_spoc  TEXT DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'On-Boarded',
+    created_by      TEXT DEFAULT 'NA',
+    data            JSONB NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE SEQUENCE IF NOT EXISTS acct_id_seq START WITH 9000;
+`;
+pool.query(ACCT_MIGRATE)
+  .then(() => pool.query(`
+    INSERT INTO acct_accounts (id, name, account_manager, vertical, package, plan, created_by, data) VALUES
+      ('221',  'Demo',                 '',  'Higher Education', 'Application Automation Cloud', 'Pro',      'NA',       '{}'),
+      ('7142', 'Park Institutions',    '',  'Higher Education', 'Enrollment Cloud',              'Starter',  'Imran',    '{}'),
+      ('5137', 'Prestige University',  '',  'Higher Education', 'Enrollment Cloud',              'Standard', 'NA',       '{}'),
+      ('176',  'Testing Institute',    'Abhihek0000...\nChauhan0000...', 'Higher Education', 'Enrollment Cloud', 'Pro', 'NA', '{}')
+    ON CONFLICT (id) DO NOTHING
+  `))
+  .catch(e => console.error('Accounts migrate:', e.message));
+
+function acctRow(r) {
+  return {
+    id: r.id, name: r.name, accountManager: r.account_manager, vertical: r.vertical,
+    package: r.package, plan: r.plan, associateSpoc: r.associate_spoc, status: r.status,
+    createdBy: r.created_by, data: r.data,
+    createdAt: r.created_at, updatedAt: r.updated_at
+  };
+}
+
+app.get('/api/accounts', async (req, res) => {
+  try {
+    const status = req.query.status;
+    const rows = status
+      ? await q('SELECT * FROM acct_accounts WHERE status = $1 ORDER BY created_at DESC', [status])
+      : await q('SELECT * FROM acct_accounts ORDER BY created_at DESC');
+    res.json({ ok: true, accounts: rows.map(acctRow) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.get('/api/accounts/:id', async (req, res) => {
+  try {
+    const row = await q1('SELECT * FROM acct_accounts WHERE id = $1', [req.params.id]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, account: acctRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.post('/api/accounts', async (req, res) => {
+  try {
+    const { name, vertical, package: pkg, plan, accountManager } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ ok: false, error: 'Account name is required' });
+    const idRow = await q1(`SELECT nextval('acct_id_seq') AS id`);
+    const id = String(idRow.id);
+    const row = await q1(`
+      INSERT INTO acct_accounts (id, name, account_manager, vertical, package, plan, created_by)
+      VALUES ($1, $2, $3, $4, $5, $6, 'Internal User')
+      RETURNING *
+    `, [id, name.trim(), accountManager || '-', vertical || '', pkg || '', plan || '']);
+    res.json({ ok: true, account: acctRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// Saves the whole Account Setup payload (Account Details + Limits + Package Selection's
+// plan/addon state) in one call — mirrors the wizard's single "Save Changes" action, which
+// batches all three steps' edits into one `ea_data` object rather than saving per-step.
+app.put('/api/accounts/:id', async (req, res) => {
+  try {
+    const d = req.body || {};
+    const row = await q1(`
+      UPDATE acct_accounts SET
+        name    = COALESCE($2, name),
+        vertical = COALESCE($3, vertical),
+        package = COALESCE($4, package),
+        plan    = COALESCE($5, plan),
+        data    = $6::jsonb,
+        updated_at = now()
+      WHERE id = $1
+      RETURNING *
+    `, [req.params.id, d.accountName || null, d.vertical || null, d.package || null, d.plan || null, JSON.stringify(d)]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, account: acctRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.put('/api/accounts/:id/status', async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!status) return res.status(400).json({ ok: false, error: 'Missing status' });
+    const row = await q1(`
+      UPDATE acct_accounts SET status = $2, updated_at = now() WHERE id = $1 RETURNING *
+    `, [req.params.id, status]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, account: acctRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.delete('/api/accounts/:id', async (req, res) => {
+  try {
+    await q('DELETE FROM acct_accounts WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // ── Limited View Mappings ────────────────────────────────────────────────────
 // Write-through cache: GETs are always served from memory (zero DB round-trip).
 // Writes go to DB first, then update the cache; on DB failure the cache acts as
