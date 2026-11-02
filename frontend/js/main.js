@@ -7198,7 +7198,7 @@
                     var key = label + ':' + d.subIndex;
                     var on = !!ea_fiToggles[key];
                     return '<div class="ea-fi-row">' +
-                        '<div class="ea-fi-row-main"><span class="ea-fi-row-state ' + (on ? 'on' : 'off') + '">' + (on ? 'Keep' : 'Remove') + '</span><span class="ea-fi-row-name">' + d.subName + '</span></div>' +
+                        '<div class="ea-fi-row-main"><span class="ea-fi-row-name">' + d.subName + '</span></div>' +
                         '<label class="ea-toggle"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="eaToggleFiRow(\'' + key + '\')"><span class="ea-tg-track"></span></label>' +
                     '</div>';
                 }).join('') + '</div>';
