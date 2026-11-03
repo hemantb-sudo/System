@@ -7097,6 +7097,18 @@
     }
     var EA_PKG_COLORS = { starter:'#a855f7', standard:'#6366f1', growth:'#ef4444', pro:'#374151' };
     function eaSwitchPkgTab(i) { ea_pkgTab = i; document.getElementById('ea-body').innerHTML = eaRenderPackageSelection(); }
+    // The tier actually selected for a given package tab: whatever the admin has explicitly chosen
+    // (planOverrides) takes priority, then the tab's own real-captured "active plan" ground truth —
+    // but most tabs never had one on the live site (only the product the demo account was actually
+    // on shows a captured active tier), so for the account's OWN package we fall back to whatever
+    // plan it was set up with. This guarantees Package Selection never lands with no plan selected.
+    function eaEffectiveTier(tab) {
+        var overrideTier = (ea_data.planOverrides || {})[tab.name];
+        if (overrideTier) return overrideTier;
+        if (tab.activeTier) return tab.activeTier;
+        if (ea_data.package === tab.name && ea_data.plan) return ea_data.plan;
+        return null;
+    }
     // Compares what the account can access right now (its current package+tier's defaults, plus any
     // addons granted on top) against what the newly-chosen tier would give it by default. Anything
     // currently accessible that the new tier does NOT cover by default is a feature the account is
@@ -7108,7 +7120,7 @@
         var oldTabIdx = EA_PACKAGE_DATA.findIndex(function(t) { return t.name === ea_data.package; });
         if (oldTabIdx === -1) return [];
         var oldTab = EA_PACKAGE_DATA[oldTabIdx];
-        var oldTier = (ea_data.planOverrides || {})[oldTab.name] || oldTab.activeTier;
+        var oldTier = eaEffectiveTier(oldTab);
         if (!oldTier) return [];
         var oldTierIdx = oldTab.tiers.findIndex(function(t) { return t.toLowerCase() === oldTier.toLowerCase(); });
         if (oldTierIdx === -1) return [];
@@ -7264,8 +7276,7 @@
         // checkmarks. The highlight still only ever shows on the tab matching the account's purchased
         // package — every other tab shows plain columns with a "Choose" button for every tier.
         var isActiveTab = ea_data.package === tab.name;
-        var overrideTier = (ea_data.planOverrides || {})[tab.name];
-        var groundTruthTier = overrideTier || tab.activeTier;
+        var groundTruthTier = eaEffectiveTier(tab);
         var activeTierKey = isActiveTab && groundTruthTier ? groundTruthTier.toLowerCase() : null;
         var h = '<div class="an-section-card">' +
             '<div class="an-sec-title">Package Details</div><div class="an-sec-sub">Please choose the Package for the Account</div>' +
@@ -7357,8 +7368,7 @@
     }
     function eaRenderSetPermissionBody() {
         var tab = EA_PACKAGE_DATA[ea_pkgTab];
-        var overrideTier = (ea_data.planOverrides || {})[tab.name];
-        var groundTruthTier = overrideTier || tab.activeTier;
+        var groundTruthTier = eaEffectiveTier(tab);
         var tierIdx = groundTruthTier ? tab.tiers.findIndex(function(t) { return t.toLowerCase() === groundTruthTier.toLowerCase(); }) : -1;
         var totalGranted = 0;
         var h = tab.features.map(function(f) {
