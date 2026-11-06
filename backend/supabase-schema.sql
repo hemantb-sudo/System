@@ -195,6 +195,22 @@ CREATE TABLE IF NOT EXISTS acct_accounts (
 );
 CREATE SEQUENCE IF NOT EXISTS acct_id_seq START WITH 9000;
 
+-- ── Webhooks / Manage Connector ──────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS wh_webhooks (
+  id         TEXT PRIMARY KEY,
+  display_id TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  module     TEXT DEFAULT '',
+  vendor     TEXT DEFAULT '',
+  triggers   TEXT[] NOT NULL DEFAULT '{}',
+  active     BOOLEAN NOT NULL DEFAULT true,
+  created_by TEXT DEFAULT 'NA',
+  data       JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE SEQUENCE IF NOT EXISTS wh_id_seq START WITH 1000;
+
 -- ── Seed pools ────────────────────────────────────────────────────────────────
 INSERT INTO mets_pools (pool, label, total) VALUES
   ('unallocated',   'Unallocated',   0),

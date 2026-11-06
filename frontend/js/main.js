@@ -4,7 +4,7 @@
     : 'https://system-uf5p.onrender.com';
 
         function hideAllPanels() {
-            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view'].forEach(function(id) {
+            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','webhooks-view'].forEach(function(id) {
                 var el = document.getElementById(id);
                 if (el) { el.classList.remove('active'); el.style.display = ''; }
             });
@@ -61,6 +61,16 @@
         function openApiKeysView() {
             _showPanel('api-keys-view', 'API Keys', 'acc-integrations');
             setTimeout(function(){ if(window.akInit) window.akInit(); }, 50);
+        }
+        function whEnterFullPage() {
+            var hdr = document.getElementById('stgHdr'); if (hdr) hdr.style.display = 'none';
+            var nav = document.querySelector('.stg-detail-nav'); if (nav) nav.style.display = 'none';
+            var bar = document.getElementById('stgRecentBar'); if (bar) bar.style.display = 'none';
+        }
+        function openWebhooksView() {
+            _showPanel('webhooks-view', 'Webhooks', 'acc-integrations');
+            whEnterFullPage();
+            whLoadWebhooks();
         }
         function openUserDefaultPage() {
             _showPanel('user-default-page-view', 'User Default Page', 'acc-accsettings');
@@ -3582,7 +3592,7 @@
             // Show the section list, hide all panels
             hideAllPanels();
             // Explicitly hide non-section panels so they never bleed through
-            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','mets-config-view'].forEach(function(id){
+            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','mets-config-view','webhooks-view'].forEach(function(id){
                 var el = document.getElementById(id); if (el) el.style.display = 'none';
             });
             var dc = document.querySelector('.stg-detail-content');
@@ -7579,6 +7589,594 @@
                 errEl.textContent = 'Could not reach the server. Please try again.';
                 errEl.style.display = 'block';
             });
+    }
+    // ───────────────────────── Webhooks ─────────────────────────
+    var wh_list = [];
+    var wh_nextId = 1;
+    var wh_filters = { status: '', module: '', trigger: '' };
+    var wh_filterBarOpen = false;
+    var wh_search = '';
+    var wh_searchOpen = false;
+    var wh_page = 1;
+    var wh_pageSize = 20;
+    var wh_openMenuId = null;
+    function whIconSvg() {
+        return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
+    }
+    function whFmtDate(d) {
+        d = d instanceof Date ? d : new Date(d);
+        var pad = function(n) { return n < 10 ? '0' + n : '' + n; };
+        var h = d.getHours(), ampm = h >= 12 ? 'PM' : 'AM'; h = h % 12; if (h === 0) h = 12;
+        return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad(h) + ':' + pad(d.getMinutes()) + ' ' + ampm;
+    }
+    function whFilteredList() {
+        return wh_list.filter(function(w) {
+            if (wh_filters.status === 'Enabled' && !w.active) return false;
+            if (wh_filters.status === 'Disabled' && w.active) return false;
+            if (wh_filters.module && w.module !== wh_filters.module) return false;
+            if (wh_filters.trigger && w.triggers.indexOf(wh_filters.trigger) === -1) return false;
+            if (wh_search && w.name.toLowerCase().indexOf(wh_search.toLowerCase()) === -1 && String(w.displayId).indexOf(wh_search) === -1) return false;
+            return true;
+        });
+    }
+    function whUniqueValues(key) {
+        var seen = {}, out = [];
+        wh_list.forEach(function(w) {
+            var vals = key === 'trigger' ? w.triggers : [w[key]];
+            vals.forEach(function(v) { if (v && !seen[v]) { seen[v] = true; out.push(v); } });
+        });
+        return out;
+    }
+    function whToggleFilterBar() {
+        wh_filterBarOpen = !wh_filterBarOpen;
+        whRenderContent();
+    }
+    function whToggleSearch() {
+        wh_searchOpen = !wh_searchOpen;
+        if (!wh_searchOpen) { wh_search = ''; }
+        whRenderContent();
+        if (wh_searchOpen) { var el = document.getElementById('wh-search-input'); if (el) el.focus(); }
+    }
+    function whSetSearch(val) {
+        wh_search = val;
+        wh_page = 1;
+        whRenderContent();
+    }
+    function whSetFilter(key, val) {
+        wh_filters[key] = val;
+        wh_page = 1;
+        whRenderContent();
+    }
+    function whResetFilters() {
+        wh_filters = { status: '', module: '', trigger: '' };
+        wh_page = 1;
+        whRenderContent();
+    }
+    function whSetPageSize(val) {
+        wh_pageSize = parseInt(val, 10) || 20;
+        wh_page = 1;
+        whRenderContent();
+    }
+    function whGoPage(delta) {
+        wh_page += delta;
+        whRenderContent();
+    }
+    function whToggleRowMenu(id, ev) {
+        if (ev) ev.stopPropagation();
+        wh_openMenuId = (wh_openMenuId === id) ? null : id;
+        whRenderContent();
+    }
+    document.addEventListener('click', function(e) {
+        if (wh_openMenuId !== null && !e.target.closest('.wh-row-menu')) { wh_openMenuId = null; whRenderContent(); }
+    });
+    function whRenderContent() {
+        var el = document.getElementById('wh-content');
+        var actionsEl = document.getElementById('wh-head-actions');
+        if (!el) return;
+        if (!wh_list.length) {
+            if (actionsEl) actionsEl.style.display = 'none';
+            el.innerHTML = '<div class="wh-info">' +
+                    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" style="flex-shrink:0;margin-top:1px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>' +
+                    '<div><div class="wh-info-title">What is Webhook?</div><div class="wh-info-text">A webhook is a way for one system to automatically send information to another system based on set triggers. As soon as the defined trigger occurs (like a form is submitted), the webhook sends the relevant data to another app without any manual action needed.</div></div>' +
+                '</div>' +
+                '<div class="wh-empty">' +
+                '<div class="wh-empty-icon">' + whIconSvg() + '</div>' +
+                '<div class="wh-empty-title">No webhooks yet</div>' +
+                '<div class="wh-empty-text">It seems like your webhook list is empty. Create your first webhook to start automating your workflows.</div>' +
+                '<button class="wh-empty-btn" onclick="whwOpen()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Create Your First Webhook</button>' +
+                '</div>';
+            return;
+        }
+        if (actionsEl) actionsEl.style.display = 'flex';
+        var modules = whUniqueValues('module'), triggers = whUniqueValues('trigger');
+        var filterBar = !wh_filterBarOpen ? '' :
+            '<div class="wh-filter-bar">' +
+                '<div class="wh-fbar-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></div>' +
+                '<div class="wh-fbar-field"><label>Status</label><select class="an-sel" onchange="whSetFilter(\'status\',this.value)"><option value="">Select Here</option><option ' + (wh_filters.status === 'Enabled' ? 'selected' : '') + '>Enabled</option><option ' + (wh_filters.status === 'Disabled' ? 'selected' : '') + '>Disabled</option></select></div>' +
+                '<div class="wh-fbar-field"><label>Module</label><select class="an-sel" onchange="whSetFilter(\'module\',this.value)"><option value="">Select Here</option>' + modules.map(function(m) { return '<option ' + (wh_filters.module === m ? 'selected' : '') + '>' + whEsc(m) + '</option>'; }).join('') + '</select></div>' +
+                '<div class="wh-fbar-field"><label>Trigger</label><select class="an-sel" onchange="whSetFilter(\'trigger\',this.value)"><option value="">Select Here</option>' + triggers.map(function(t) { return '<option ' + (wh_filters.trigger === t ? 'selected' : '') + '>' + whEsc(t) + '</option>'; }).join('') + '</select></div>' +
+                '<div class="wh-fbar-field"><label>Created On</label><input class="an-sel" placeholder="Select Here" disabled></div>' +
+                ((wh_filters.status || wh_filters.module || wh_filters.trigger) ? '<button class="an-reset-btn" onclick="whResetFilters()">Reset</button>' : '') +
+            '</div>';
+        var searchBar = !wh_searchOpen ? '' :
+            '<div class="wh-search-bar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input id="wh-search-input" class="wh-search-input" placeholder="Search by name or ID…" value="' + whEsc(wh_search) + '" oninput="whSetSearch(this.value)"></div>';
+        var filtered = whFilteredList();
+        var total = filtered.length;
+        var pageCount = Math.max(1, Math.ceil(total / wh_pageSize));
+        if (wh_page > pageCount) wh_page = pageCount;
+        if (wh_page < 1) wh_page = 1;
+        var pageRows = filtered.slice((wh_page - 1) * wh_pageSize, wh_page * wh_pageSize);
+        var rowsHTML = !pageRows.length ? '<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:36px 0;">No webhooks match the selected filters.</td></tr>' :
+            pageRows.map(function(w) {
+                var extraTriggers = w.triggers.length > 1 ? '<span class="wh-badge-extra">+' + (w.triggers.length - 1) + '</span>' : '';
+                return '<tr>' +
+                    '<td><div class="wh-td-name" onclick="whwOpen(' + w.id + ')">' + whEsc(w.name) + '</div><div class="wh-td-id">' + whEsc(w.displayId) + '</div></td>' +
+                    '<td><div class="wh-row-menu"><button class="ma-action-btn" onclick="whToggleRowMenu(' + w.id + ',event)">&#8942;</button>' +
+                        (wh_openMenuId === w.id ? '<div class="wh-row-menu-dd"><button onclick="whwOpen(' + w.id + ')">Edit</button><button class="danger" onclick="whDelete(' + w.id + ')">Delete</button></div>' : '') +
+                    '</div></td>' +
+                    '<td>' + whEsc(w.vendor) + '</td>' +
+                    '<td><span class="wh-badge-trigger">' + whEsc(w.triggers[0] || '') + '</span>' + extraTriggers + '</td>' +
+                    '<td>' + whFmtDate(w.createdOn) + '</td>' +
+                    '<td>' + whEsc(w.createdBy) + '</td>' +
+                    '<td><label class="ea-toggle" title="Enable/disable"><input type="checkbox" ' + (w.active ? 'checked' : '') + ' onchange="whToggle(' + w.id + ')"><span class="ea-tg-track"></span></label></td>' +
+                '</tr>';
+            }).join('');
+        el.innerHTML = searchBar + filterBar +
+            '<div class="wh-table-wrap"><table class="ma-table wh-table"><thead><tr>' +
+                '<th>Webhook Name/Id</th><th></th><th>Vendor</th><th>Trigger</th><th>Created On</th><th>Created By</th><th>Status</th>' +
+            '</tr></thead><tbody>' + rowsHTML + '</tbody></table></div>' +
+            '<div class="wh-pagination">' +
+                '<span class="wh-pg-count">' + total + ' Record' + (total === 1 ? '' : 's') + '</span>' +
+                '<div class="wh-pg-right">' +
+                    '<span class="wh-pg-size-label">Rows per page</span>' +
+                    '<select class="an-sel" onchange="whSetPageSize(this.value)"><option ' + (wh_pageSize === 10 ? 'selected' : '') + '>10</option><option ' + (wh_pageSize === 20 ? 'selected' : '') + '>20</option><option ' + (wh_pageSize === 50 ? 'selected' : '') + '>50</option></select>' +
+                    '<span class="wh-pg-page-label">Page</span>' +
+                    '<span class="wh-pg-page-num">' + wh_page + '</span>' +
+                    '<span class="wh-pg-size-label">of ' + pageCount + '</span>' +
+                    '<button class="ma-icon-btn" style="width:28px;height:28px;" onclick="whGoPage(-1)" ' + (wh_page <= 1 ? 'disabled' : '') + '>&#8249;</button>' +
+                    '<button class="ma-icon-btn" style="width:28px;height:28px;" onclick="whGoPage(1)" ' + (wh_page >= pageCount ? 'disabled' : '') + '>&#8250;</button>' +
+                '</div>' +
+            '</div>';
+    }
+    function whEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    // Write-through: render whatever is cached immediately, then refresh from the
+    // backend in the background — wh_list stays the source of truth if the request
+    // fails (e.g. local DB unreachable), same pattern as maLoadAccounts.
+    function whLoadWebhooks() {
+        whRenderContent();
+        fetch(API_BASE + '/api/webhooks')
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (!data || !data.ok) return;
+                wh_list = data.webhooks.map(function(w) {
+                    return Object.assign({}, w, { createdOn: new Date(w.createdOn) });
+                });
+                wh_nextId = wh_list.reduce(function(m, w) { return Math.max(m, parseInt(w.id, 10) || 0); }, 0) + 1;
+                whRenderContent();
+            })
+            .catch(function() { /* wh_list keeps whatever was already cached */ });
+    }
+    function whToggle(id) {
+        var w = wh_list.find(function(x) { return x.id === id; });
+        if (!w) return;
+        w.active = !w.active;
+        whRenderContent();
+        fetch(API_BASE + '/api/webhooks/' + encodeURIComponent(id) + '/status', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ active: w.active })
+        }).catch(function() { /* wh_list already reflects the toggle; next load retries it */ });
+    }
+    function whDelete(id) {
+        wh_list = wh_list.filter(function(x) { return x.id !== id; });
+        wh_openMenuId = null;
+        whRenderContent();
+        fetch(API_BASE + '/api/webhooks/' + encodeURIComponent(id), { method: 'DELETE' })
+            .catch(function() { /* row already removed locally; next load reconciles */ });
+    }
+
+    // ───────────────────────── Manage Connector wizard ─────────────────────────
+    var WHW_MODULES = ['Lead Manager', 'Application Manager', 'Payment Manager', 'Form Desk', 'Query Manager'];
+    var WHW_TRIGGERS = ['Form Submitted', 'Lead Created', 'Lead Status Changed', 'Application Submitted', 'Application Status Changed', 'Payment Received'];
+    var WHW_VENDORS = ['Custom API', 'Salesforce', 'HubSpot', 'Zapier', 'Collexo', 'ERP System'];
+    var WHW_DEFAULT_TEMPLATE = '{\n  "application_no": "TEST091",\n  "year": "2026-2027",\n  "name": "{{applicant_name}}",\n  "email": "{{applicant_email}}",\n  "mobile": "{{applicant_mobile}}",\n  "plan_details": [\n    {\n      "plan_name": "Pro Rata Term 1 Fees",\n      "plan_id": 40,\n      "currency": "INR",\n      "installments": 1\n    }\n  ]\n}';
+    var WHW_CONDITION_SECTIONS = [
+        { key: 'required', label: 'Required Field Configuration', color: '#ef4444' },
+        { key: 'dateFields', label: 'Date Fields Configuration', color: '#f59e0b' },
+        { key: 'replaceValue', label: 'Replace Value Field Configuration', color: '#2563eb' },
+        { key: 'defaultValue', label: 'Default Value Field Configuration', color: '#22c55e' },
+        { key: 'yesNo', label: 'Yes/No Field Configuration', color: '#06b6d4' },
+        { key: 'splitData', label: 'Split Data Fields Configuration', color: '#111827' },
+        { key: 'conditionalFilter', label: 'Conditional Filter Configuration', color: '#ec4899' },
+        { key: 'integerField', label: 'Integer Field Configuration', color: '#d946ef' },
+        { key: 'fileFields', label: 'File Fields Configuration', color: '#14b8a6' }
+    ];
+    var WHW_FIELD_OPTIONS = ['Name', 'Email', 'Mobile', 'Application No', 'Date of Birth', 'Course', 'Amount', 'Status'];
+    function whwFreshWizard() {
+        var conditions = {};
+        WHW_CONDITION_SECTIONS.forEach(function(s) { conditions[s.key] = []; });
+        return {
+            step: 1, maxStep: 1, editId: null,
+            name: '', module: '', triggers: [], vendor: '', format: 'json',
+            template: WHW_DEFAULT_TEMPLATE, templateValid: null,
+            conditions: conditions,
+            request: {
+                mode: 'single', env: 'Production', method: 'POST', contentType: 'application/json', url: '',
+                params: [{ key: 'api-key', value: '', type: 'Header' }, { key: 'Content-Type', value: 'application/json', type: 'Header' }],
+                responseType: 'XML', responseParams: [], sampleResponse: ''
+            },
+            refreshToken: {
+                enabled: false, url: '', method: 'POST',
+                durationValue: 30, durationUnit: 'Minutes',
+                errorConditions: [{ type: 'Status', key: '', value: '401', location: 'Body' }]
+            },
+            acc3Open: {}, acc4Open: { request: true, refreshToken: false, fileUpload: false, saveResponse: false }
+        };
+    }
+    var whw = whwFreshWizard();
+    var whw_msOpen = false;
+    function whwOpen(editId) {
+        if (editId) {
+            var existing = wh_list.find(function(w) { return w.id === editId; });
+            whw = whwFreshWizard();
+            if (existing) {
+                // `existing.data` holds the full wizard state from the last save (template,
+                // field conditions, request/response config, refresh token config) — restore
+                // it wholesale, then re-apply the list-row fields in case they were edited
+                // directly (e.g. toggled active elsewhere) since that last save.
+                if (existing.data && typeof existing.data === 'object') {
+                    whw = Object.assign(whw, existing.data);
+                }
+                whw.editId = editId;
+                whw.name = existing.name;
+                whw.module = existing.module || '';
+                whw.triggers = existing.triggers ? existing.triggers.slice() : [];
+                whw.vendor = existing.vendor || '';
+                whw.step = 1;
+                whw.maxStep = 4;
+            }
+        } else {
+            whw = whwFreshWizard();
+        }
+        document.getElementById('whw-overlay').style.display = 'block';
+        document.getElementById('whw-page').classList.add('open');
+        whwRenderAll();
+    }
+    function whwExit() {
+        document.getElementById('whw-overlay').style.display = 'none';
+        document.getElementById('whw-page').classList.remove('open');
+        whw_msOpen = false;
+    }
+    function whwRenderAll() {
+        whwRenderSidebar();
+        whwRenderStep();
+        whwRenderFooter();
+        var body = document.getElementById('whw-body');
+        if (body) body.scrollTop = 0;
+    }
+    function whwRenderSidebar() {
+        var labels = ['Set Webhook Config', 'Set Webhook Template', 'Set Webhook Conditions', 'Webhook Request & Response'];
+        document.getElementById('whw-title').textContent = whw.step === 1 && !whw.editId ? 'Manage Connector' : 'Edit Connector';
+        var subEl = document.getElementById('whw-subtitle');
+        if (whw.step > 1 || whw.editId) {
+            subEl.style.display = '';
+            subEl.textContent = whw.name || 'Untitled';
+        } else {
+            subEl.style.display = 'none';
+        }
+        document.getElementById('whw-steps').innerHTML = labels.map(function(label, i) {
+            var n = i + 1;
+            var cls = n === whw.step ? 'active' : (n <= whw.maxStep ? 'done' : '');
+            return '<div class="whw-step ' + cls + '"><div class="whw-step-num">' + (cls === 'done' ? '&#10003;' : n) + '</div><div class="whw-step-label" onclick="whwGoStep(' + n + ')">' + label + '</div></div>';
+        }).join('');
+    }
+    function whwGoStep(n) {
+        if (n > whw.maxStep) return;
+        whw.step = n;
+        whwRenderAll();
+    }
+    function whwRenderFooter() {
+        var f = document.getElementById('whw-footer');
+        var prevBtn = whw.step > 1 ? '<button class="whw-btn-sec" onclick="whwPrev()">&lsaquo; Prev</button>' : '';
+        if (whw.step < 4) {
+            f.innerHTML = prevBtn + '<button class="whw-btn-primary" onclick="whwNext()">Next Step &rsaquo;</button>';
+        } else {
+            f.innerHTML = prevBtn + '<button class="whw-btn-gray" onclick="whwExit()">Exit</button>' +
+                '<button class="whw-btn-primary" onclick="whwFinish()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>Preview &amp; Test Webhook</button>';
+        }
+    }
+    function whwPrev() { if (whw.step > 1) { whw.step--; whwRenderAll(); } }
+    function whwNext() {
+        if (whw.step === 1) {
+            if (!whw.name.trim() || !whw.module || !whw.triggers.length || !whw.vendor) {
+                whwShowStepError('Please fill in Name, Module, Trigger Point and Vendor before continuing.');
+                return;
+            }
+        }
+        if (whw.step < 4) {
+            whw.step++;
+            if (whw.step > whw.maxStep) whw.maxStep = whw.step;
+            whwRenderAll();
+        }
+    }
+    function whwShowStepError(msg) {
+        var el = document.getElementById('whw-step-err');
+        if (el) { el.textContent = msg; el.style.display = 'block'; }
+    }
+    // Fields that don't trigger a full re-render (Name, Module, Vendor) left the old error banner
+    // on screen even after the admin had already fixed everything — clear it the moment anything
+    // changes rather than waiting for the next "Next Step" click to re-validate.
+    function whwHideStepError() {
+        var el = document.getElementById('whw-step-err');
+        if (el) el.style.display = 'none';
+    }
+    function whwFinish() {
+        var existing = whw.editId ? wh_list.find(function(w) { return w.id === whw.editId; }) : null;
+        // The full wizard state — template, field conditions, request/response config,
+        // refresh token config — is saved as-is in the backend's JSONB `data` column,
+        // the same whole-payload-per-save approach eaSaveAccount uses for Account Setup.
+        var whwData = Object.assign({}, whw, { step: undefined, maxStep: undefined, editId: undefined });
+        var payload = {
+            id: whw.editId || 'tmp_' + (wh_nextId++),
+            displayId: existing ? existing.displayId : String(Math.floor(1000000000 + Math.random() * 9000000000)),
+            name: whw.name.trim() || 'Untitled Webhook',
+            triggers: whw.triggers.slice(),
+            module: whw.module, vendor: whw.vendor,
+            active: existing ? existing.active : true,
+            createdOn: existing ? existing.createdOn : new Date(),
+            createdBy: existing ? existing.createdBy : 'Hemant Bhadoria',
+            data: whwData
+        };
+        if (whw.editId) {
+            var idx = wh_list.findIndex(function(w) { return w.id === whw.editId; });
+            if (idx !== -1) wh_list[idx] = Object.assign({}, wh_list[idx], payload);
+        } else {
+            wh_list.push(payload);
+        }
+        whwExit();
+        whRenderContent();
+
+        var body = Object.assign({}, payload, { createdOn: undefined }, whwData);
+        if (whw.editId) {
+            fetch(API_BASE + '/api/webhooks/' + encodeURIComponent(whw.editId), {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+            }).catch(function() { /* wh_list already reflects the edit; next load retries it */ });
+        } else {
+            fetch(API_BASE + '/api/webhooks', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+            })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (!data || !data.ok) return;
+                    var row = wh_list.find(function(w) { return w.id === payload.id; });
+                    if (row) { row.id = data.webhook.id; row.displayId = data.webhook.displayId; whRenderContent(); }
+                })
+                .catch(function() { /* keeps the tmp_ id locally; next page load reconciles with the backend */ });
+        }
+    }
+    function whwRenderStep() {
+        var body = document.getElementById('whw-body');
+        if (whw.step === 1) body.innerHTML = whwRenderStep1();
+        else if (whw.step === 2) body.innerHTML = whwRenderStep2();
+        else if (whw.step === 3) body.innerHTML = whwRenderStep3();
+        else body.innerHTML = whwRenderStep4();
+    }
+    function whwRenderStep1() {
+        var tagsHTML = whw.triggers.length
+            ? whw.triggers.map(function(t) { return '<span class="whw-ms-tag">' + whEsc(t) + '<button type="button" onclick="event.stopPropagation();whwRemoveTrigger(\'' + t.replace(/'/g, "\\'") + '\')">&times;</button></span>'; }).join('')
+            : '<span style="color:#9ca3af;">Select Some Options</span>';
+        return '<div class="whw-fg"><label>Name <span class="req">*</span></label><div><input class="whw-input" id="whw-f-name" type="text" placeholder="Webhook Name" value="' + whEsc(whw.name) + '" oninput="whw.name=this.value;whwHideStepError()"></div></div>' +
+            '<div class="whw-fg"><label>Select Module <span class="req">*</span></label><div><select class="whw-select" id="whw-f-module" onchange="whw.module=this.value;whwHideStepError()"><option value="" ' + (!whw.module ? 'selected' : '') + ' disabled>Select Module</option>' + WHW_MODULES.map(function(m) { return '<option ' + (whw.module === m ? 'selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div></div>' +
+            '<div class="whw-fg"><label>Trigger Point <span class="req">*</span></label><div style="position:relative;"><div class="whw-multiselect" onclick="whwToggleTriggerDD(event)">' + tagsHTML + '</div><div class="whw-ms-dd" id="whw-trigger-dd" style="display:none;">' + WHW_TRIGGERS.map(function(t) { return '<div class="whw-ms-opt' + (whw.triggers.indexOf(t) !== -1 ? ' sel' : '') + '" onclick="whwToggleTrigger(\'' + t.replace(/'/g, "\\'") + '\')">' + t + '</div>'; }).join('') + '</div></div></div>' +
+            '<div class="whw-fg"><label>Vendor List <span class="req">*</span></label><div><select class="whw-select" id="whw-f-vendor" onchange="whw.vendor=this.value;whwHideStepError()"><option value="" ' + (!whw.vendor ? 'selected' : '') + ' disabled>Select Vendor</option>' + WHW_VENDORS.map(function(v) { return '<option ' + (whw.vendor === v ? 'selected' : '') + '>' + v + '</option>'; }).join('') + '</select></div></div>' +
+            '<div class="whw-fg"><label>Select Format Type <span class="req">*</span></label><div><select class="whw-select" id="whw-f-format" onchange="whw.format=this.value"><option ' + (whw.format === 'json' ? 'selected' : '') + '>json</option><option ' + (whw.format === 'xml' ? 'selected' : '') + '>xml</option></select></div></div>' +
+            '<div id="whw-step-err" style="display:none;" class="whw-err"></div>';
+    }
+    function whwToggleTriggerDD(e) {
+        e.stopPropagation();
+        whw_msOpen = !whw_msOpen;
+        document.getElementById('whw-trigger-dd').style.display = whw_msOpen ? 'block' : 'none';
+    }
+    function whwToggleTrigger(t) {
+        var i = whw.triggers.indexOf(t);
+        if (i === -1) whw.triggers.push(t); else whw.triggers.splice(i, 1);
+        document.getElementById('whw-body').innerHTML = whwRenderStep1();
+        whw_msOpen = true;
+        document.getElementById('whw-trigger-dd').style.display = 'block';
+    }
+    function whwRemoveTrigger(t) {
+        whw.triggers = whw.triggers.filter(function(x) { return x !== t; });
+        document.getElementById('whw-body').innerHTML = whwRenderStep1();
+    }
+    document.addEventListener('click', function(e) {
+        var dd = document.getElementById('whw-trigger-dd');
+        if (dd && whw_msOpen && !e.target.closest('.whw-multiselect') && !e.target.closest('.whw-ms-dd')) {
+            whw_msOpen = false;
+            dd.style.display = 'none';
+        }
+    });
+    function whwRenderStep2() {
+        return '<div class="whw-info-bar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>Keep the cursor inside the Template Format &amp; select the tokens from select box.</div>' +
+            '<div class="whw-tpl-row"><select class="whw-select"><option>User and Registration Tokens</option></select><select class="whw-select"><option>Form Tokens</option></select></div>' +
+            '<div class="whw-tpl-split">' +
+                '<div class="whw-tpl-col"><div class="whw-tpl-hd"><b>Template Format</b><button class="whw-validate-btn" onclick="whwValidateTemplate()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Validate JSON</button></div><textarea class="whw-tpl-area" id="whw-f-template" oninput="whw.template=this.value">' + whEsc(whw.template) + '</textarea></div>' +
+                '<div class="whw-tpl-col"><div class="whw-tpl-hd"><b>Template Validated Format</b></div><div class="whw-tpl-preview' + (whw.templateValid === false ? ' err' : '') + '" id="whw-tpl-preview">' + (whw.templateValid == null ? '' : whEsc(whw.templateValid)) + '</div></div>' +
+            '</div>';
+    }
+    function whwValidateTemplate() {
+        var ta = document.getElementById('whw-f-template');
+        if (ta) whw.template = ta.value;
+        try {
+            var parsed = JSON.parse(whw.template);
+            whw.templateValid = JSON.stringify(parsed, null, 2);
+        } catch (e) {
+            whw.templateValid = false;
+        }
+        var preview = document.getElementById('whw-tpl-preview');
+        preview.className = 'whw-tpl-preview' + (whw.templateValid === false ? ' err' : '');
+        preview.textContent = whw.templateValid === false ? 'Invalid JSON — ' + (function() { try { JSON.parse(whw.template); } catch (e) { return e.message; } })() : whw.templateValid;
+    }
+    function whwRenderStep3() {
+        return WHW_CONDITION_SECTIONS.map(function(sec) {
+            var isOpen = !!whw.acc3Open[sec.key];
+            var rows = whw.conditions[sec.key];
+            return '<div class="whw-acc' + (isOpen ? ' open' : '') + '"><div class="whw-acc-hd" style="--acc-color:' + sec.color + ';" onclick="whwToggleAcc3(\'' + sec.key + '\')"><b>' + sec.label + '</b><svg class="whw-acc-chev" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg></div>' +
+                '<div class="whw-acc-body">' +
+                    (rows.length ? rows.map(function(r, i) {
+                        return '<div class="whw-cond-row"><span style="flex:1;font-size:12.5px;color:#374151;">' + whEsc(r.field) + '</span><span style="font-size:12px;color:#9ca3af;">&rarr;</span><span style="flex:1;font-size:12.5px;color:#374151;">' + whEsc(r.value) + '</span><button class="whw-cond-del" onclick="whwRemoveCondRow(\'' + sec.key + '\',' + i + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>';
+                    }).join('') : '<div class="whw-cond-empty">No configuration added yet.</div>') +
+                    '<div class="whw-cond-add">' +
+                        '<select class="whw-select" id="whw-cond-field-' + sec.key + '" style="max-width:220px;"><option value="" selected disabled>Select Field</option>' + WHW_FIELD_OPTIONS.map(function(f) { return '<option>' + f + '</option>'; }).join('') + '</select>' +
+                        '<input class="whw-input" id="whw-cond-value-' + sec.key + '" style="max-width:220px;" placeholder="Value">' +
+                        '<button class="whw-link-btn" onclick="whwAddCondRow(\'' + sec.key + '\')">+ Add</button>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        }).join('');
+    }
+    function whwToggleAcc3(key) {
+        whw.acc3Open[key] = !whw.acc3Open[key];
+        document.getElementById('whw-body').innerHTML = whwRenderStep3();
+    }
+    function whwAddCondRow(key) {
+        var fieldEl = document.getElementById('whw-cond-field-' + key);
+        var valueEl = document.getElementById('whw-cond-value-' + key);
+        var field = fieldEl ? fieldEl.value : '';
+        var value = valueEl ? valueEl.value.trim() : '';
+        if (!field || !value) return;
+        whw.conditions[key].push({ field: field, value: value });
+        whw.acc3Open[key] = true;
+        document.getElementById('whw-body').innerHTML = whwRenderStep3();
+    }
+    function whwRemoveCondRow(key, i) {
+        whw.conditions[key].splice(i, 1);
+        whw.acc3Open[key] = true;
+        document.getElementById('whw-body').innerHTML = whwRenderStep3();
+    }
+    function whwRenderStep4() {
+        var r = whw.request;
+        var reqOpen = !!whw.acc4Open.request;
+        var fileOpen = !!whw.acc4Open.fileUpload;
+        var saveOpen = !!whw.acc4Open.saveResponse;
+        var paramsHTML = r.params.map(function(p, i) {
+            return '<div class="whw-param-row">' +
+                '<input class="whw-input" value="' + whEsc(p.key) + '" placeholder="Key" oninput="whw.request.params[' + i + '].key=this.value">' +
+                '<input class="whw-input" value="' + whEsc(p.value) + '" placeholder="Value" oninput="whw.request.params[' + i + '].value=this.value">' +
+                '<select class="whw-select"><option ' + (p.type === 'Header' ? 'selected' : '') + '>Header</option><option ' + (p.type === 'Query' ? 'selected' : '') + '>Query</option></select>' +
+                '<button class="whw-param-remove" onclick="whwRemoveParam(' + i + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>' +
+            '</div>';
+        }).join('');
+        var responseHTML = r.responseParams.length
+            ? r.responseParams.map(function(p, i) {
+                return '<div class="whw-param-row" style="grid-template-columns:1fr 1fr 32px;">' +
+                    '<input class="whw-input" value="' + whEsc(p.key) + '" placeholder="Key" oninput="whw.request.responseParams[' + i + '].key=this.value">' +
+                    '<input class="whw-input" value="' + whEsc(p.value) + '" placeholder="Path" oninput="whw.request.responseParams[' + i + '].value=this.value">' +
+                    '<button class="whw-param-remove" onclick="whwRemoveResponseParam(' + i + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>' +
+                '</div>';
+            }).join('') + '<button class="whw-link-btn" onclick="whwAddResponseParam()" style="margin-top:8px;">+ Add New Response</button>'
+            : '<div class="whw-resp-empty"><p>No Response Parameter have been added. Click "Add New" to create one.</p><button class="whw-link-btn" onclick="whwAddResponseParam()">+ Add New Response</button></div>';
+        return '<div class="whw-acc' + (reqOpen ? ' open' : '') + '"><div class="whw-acc-hd" style="--acc-color:#ef4444;" onclick="whwToggleAcc4(\'request\')"><b>Request/Response Configuration</b><svg class="whw-acc-chev" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg></div>' +
+            '<div class="whw-acc-body">' +
+                '<div class="whw-fg"><label>Request/Response</label><div class="whw-radio-group"><label><input type="radio" name="whw-req-mode" ' + (r.mode === 'single' ? 'checked' : '') + ' onchange="whw.request.mode=\'single\'">Single Step</label><label><input type="radio" name="whw-req-mode" ' + (r.mode === 'two' ? 'checked' : '') + ' onchange="whw.request.mode=\'two\'">Two step</label></div></div>' +
+                '<div class="whw-fg"><label>Request Environment</label><div><select class="whw-select" onchange="whw.request.env=this.value"><option ' + (r.env === 'Production' ? 'selected' : '') + '>Production</option><option ' + (r.env === 'Staging' ? 'selected' : '') + '>Staging</option></select></div></div>' +
+                '<div class="whw-fg"><label>Request Method</label><div><select class="whw-select" onchange="whw.request.method=this.value"><option ' + (r.method === 'POST' ? 'selected' : '') + '>POST</option><option ' + (r.method === 'GET' ? 'selected' : '') + '>GET</option><option ' + (r.method === 'PUT' ? 'selected' : '') + '>PUT</option></select></div></div>' +
+                '<div class="whw-fg"><label>Content Type</label><div><select class="whw-select" onchange="whw.request.contentType=this.value"><option ' + (r.contentType === 'application/json' ? 'selected' : '') + '>application/json</option><option ' + (r.contentType === 'application/xml' ? 'selected' : '') + '>application/xml</option><option ' + (r.contentType === 'application/x-www-form-urlencoded' ? 'selected' : '') + '>application/x-www-form-urlencoded</option></select></div></div>' +
+                '<div class="whw-fg"><label>Request URL</label><div><input class="whw-input" placeholder="https://example.com/v1/applicant/add" value="' + whEsc(r.url) + '" oninput="whw.request.url=this.value"></div></div>' +
+                '<div class="whw-fg"><label></label><div><button class="whw-link-btn" onclick="whwToggleParamsTable()">+ Add Request Parameters</button><div class="whw-params-table" id="whw-params-table" style="' + (r.params.length ? '' : 'display:none;') + '">' + paramsHTML + '<button class="whw-link-btn" onclick="whwAddParam()" style="margin-top:4px;">+ Add Row</button></div></div></div>' +
+                '<div class="whw-fg"><label>Response Type</label><div><select class="whw-select" onchange="whw.request.responseType=this.value"><option ' + (r.responseType === 'XML' ? 'selected' : '') + '>XML</option><option ' + (r.responseType === 'JSON' ? 'selected' : '') + '>JSON</option></select></div></div>' +
+                '<div class="whw-fg"><label></label><div>' + responseHTML + '</div></div>' +
+                '<div class="whw-fg"><label>Sample Response<br><span style="font-size:11px;color:#9ca3af;font-weight:400;">(Only for testing)</span></label><div><input class="whw-input" placeholder="Enter Request Sample Response" value="' + whEsc(r.sampleResponse) + '" oninput="whw.request.sampleResponse=this.value"></div></div>' +
+                '<div style="display:flex;justify-content:flex-end;"><button class="whw-btn-primary" onclick="whwSaveRequestConfig()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>Save</button></div>' +
+            '</div></div>' +
+            whwRenderRefreshTokenAcc() +
+            '<div class="whw-acc' + (fileOpen ? ' open' : '') + '"><div class="whw-acc-hd" style="--acc-color:#f59e0b;" onclick="whwToggleAcc4(\'fileUpload\')"><b>File Upload Configuration</b><svg class="whw-acc-chev" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg></div><div class="whw-acc-body"><div class="whw-cond-empty">No file upload fields configured yet.</div></div></div>' +
+            '<div class="whw-acc' + (saveOpen ? ' open' : '') + '"><div class="whw-acc-hd" style="--acc-color:#2563eb;" onclick="whwToggleAcc4(\'saveResponse\')"><b>Save Response Configuration</b><svg class="whw-acc-chev" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg></div><div class="whw-acc-body"><div class="whw-cond-empty">No saved response mapping configured yet.</div></div></div>';
+    }
+    // "Refresh Token Configuration" — lets the admin tell the connector how long an access token
+    // stays valid (so it can be refreshed proactively on a timer) and/or what to look for in a
+    // failed response (a status code, an error message, ...) so the system recognizes an expired
+    // token on its own and fetches a new one automatically before retrying.
+    function whwRenderRefreshTokenAcc() {
+        var rt = whw.refreshToken;
+        var open = !!whw.acc4Open.refreshToken;
+        var condRows = rt.errorConditions.map(function(c, i) {
+            var needsKeyLoc = (c.type === 'JSON' || c.type === 'XML' || c.type === 'Text');
+            return '<div class="whw-rtc-card">' +
+                '<div class="whw-rtc-fields">' +
+                    '<div class="whw-rtc-field" style="max-width:120px;"><label>Response Format</label><select class="whw-select" onchange="whwSetRefreshCondType(' + i + ',this.value)">' +
+                        ['Status', 'JSON', 'XML', 'Text'].map(function(t) { return '<option ' + (c.type === t ? 'selected' : '') + '>' + t + '</option>'; }).join('') +
+                    '</select></div>' +
+                    (needsKeyLoc ? '<div class="whw-rtc-field" style="max-width:150px;"><label>Key</label><input class="whw-input" placeholder="Key" value="' + whEsc(c.key) + '" oninput="whw.refreshToken.errorConditions[' + i + '].key=this.value"></div>' : '') +
+                    '<div class="whw-rtc-field" style="max-width:150px;"><label>Value</label><input class="whw-input" placeholder="' + (c.type === 'Status' ? 'e.g. 401' : 'Value') + '" value="' + whEsc(c.value) + '" oninput="whw.refreshToken.errorConditions[' + i + '].value=this.value"></div>' +
+                    (needsKeyLoc ? '<div class="whw-rtc-field" style="max-width:110px;"><label>Look In</label><select class="whw-select" onchange="whw.refreshToken.errorConditions[' + i + '].location=this.value"><option ' + (c.location === 'Body' ? 'selected' : '') + '>Body</option><option ' + (c.location === 'Header' ? 'selected' : '') + '>Header</option></select></div>' : '') +
+                    '<button class="whw-cond-del" title="Remove this condition" onclick="whwRemoveRefreshCond(' + i + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+                '</div>' +
+                '<div class="whw-rtc-hint">' + (c.type === 'Status' ?
+                    'Status code = <b>' + (whEsc(c.value) || '&hellip;') + '</b> &rarr; refresh token' :
+                    (c.location || 'Body') + ' key <b>' + (whEsc(c.key) || '&hellip;') + '</b> = <b>' + (whEsc(c.value) || '&hellip;') + '</b> &rarr; refresh token') + '</div>' +
+            '</div>';
+        }).join('');
+        var body = !rt.enabled ? '<div class="whw-cond-empty">Turn this on to let the connector refresh its access token automatically.</div>' :
+            '<div class="whw-fg"><label>Refresh Token URL</label><div><input class="whw-input" placeholder="https://example.com/oauth/refresh-token" value="' + whEsc(rt.url) + '" oninput="whw.refreshToken.url=this.value"></div></div>' +
+            '<div class="whw-fg"><label>Request Method<br><span style="font-size:11px;color:#9ca3af;font-weight:400;">POST only</span></label><div><select class="whw-select" disabled><option selected>POST</option></select></div></div>' +
+            '<div class="whw-fg"><label>Refresh Token Duration</label><div style="display:flex;gap:10px;max-width:560px;"><input class="whw-input" type="number" min="1" style="max-width:160px;" value="' + whEsc(rt.durationValue) + '" oninput="whw.refreshToken.durationValue=this.value"><select class="whw-select" style="max-width:160px;" onchange="whw.refreshToken.durationUnit=this.value"><option ' + (rt.durationUnit === 'Seconds' ? 'selected' : '') + '>Seconds</option><option ' + (rt.durationUnit === 'Minutes' ? 'selected' : '') + '>Minutes</option><option ' + (rt.durationUnit === 'Hours' ? 'selected' : '') + '>Hours</option></select></div></div>' +
+            '<div class="whw-fg"><label>Auto-Generate On Error<br><span style="font-size:11px;color:#9ca3af;font-weight:400;">Any one match triggers an auto refresh + retry</span></label><div>' +
+                (condRows || '<div class="whw-cond-empty">No error conditions added yet.</div>') +
+                '<div class="whw-cond-add"><button class="whw-link-btn" onclick="whwAddRefreshCond()">+ Add Condition</button></div>' +
+            '</div></div>' +
+            '<div style="display:flex;justify-content:flex-end;"><button class="whw-btn-primary" onclick="whwSaveRefreshTokenConfig()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>Save</button></div>';
+        return '<div class="whw-acc' + (open ? ' open' : '') + '"><div class="whw-acc-hd" style="--acc-color:#7c3aed;" onclick="whwToggleAcc4(\'refreshToken\')"><b>Refresh Token Configuration</b><div style="display:flex;align-items:center;gap:12px;"><label class="ea-toggle" onclick="event.stopPropagation();" title="Enable Auto Refresh Token"><input type="checkbox" ' + (rt.enabled ? 'checked' : '') + ' onchange="whwToggleRefreshTokenEnabled()"><span class="ea-tg-track"></span></label><svg class="whw-acc-chev" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg></div></div>' +
+            '<div class="whw-acc-body">' + body + '</div></div>';
+    }
+    function whwSaveRefreshTokenConfig() {
+        whw.acc4Open.refreshToken = true;
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwToggleRefreshTokenEnabled() {
+        whw.refreshToken.enabled = !whw.refreshToken.enabled;
+        whw.acc4Open.refreshToken = true;
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwAddRefreshCond() {
+        whw.refreshToken.errorConditions.push({ type: 'Status', key: '', value: '', location: 'Body' });
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwSetRefreshCondType(i, type) {
+        whw.refreshToken.errorConditions[i].type = type;
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwRemoveRefreshCond(i) {
+        whw.refreshToken.errorConditions.splice(i, 1);
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwToggleAcc4(key) {
+        whw.acc4Open[key] = !whw.acc4Open[key];
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwToggleParamsTable() {
+        var el = document.getElementById('whw-params-table');
+        if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+    function whwAddParam() {
+        whw.request.params.push({ key: '', value: '', type: 'Header' });
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwRemoveParam(i) {
+        whw.request.params.splice(i, 1);
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwAddResponseParam() {
+        whw.request.responseParams.push({ key: '', value: '' });
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwRemoveResponseParam(i) {
+        whw.request.responseParams.splice(i, 1);
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwSaveRequestConfig() {
+        whw.acc4Open.request = true;
+        var el = document.getElementById('whw-body');
+        el.innerHTML = whwRenderStep4();
     }
     window.closeCommLog = function closeCommLog() {
         document.getElementById('comm-log-overlay').style.display = 'none';

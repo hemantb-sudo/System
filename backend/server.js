@@ -1396,6 +1396,109 @@ app.delete('/api/accounts/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ── Webhooks / Manage Connector ──────────────────────────────────────────────
+// One row per configured connector. The columns the Webhooks list table reads
+// (name, vendor, module, triggers, active, created_by) are kept denormalized so
+// the list query never has to unpack JSON; everything else the Manage Connector
+// wizard edits across its 4 steps (template, field conditions, request/response
+// config, refresh token config) is saved as a single JSONB blob matching the
+// frontend's own `whw` wizard-state shape.
+const WH_MIGRATE = `
+  CREATE TABLE IF NOT EXISTS wh_webhooks (
+    id         TEXT PRIMARY KEY,
+    display_id TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    module     TEXT DEFAULT '',
+    vendor     TEXT DEFAULT '',
+    triggers   TEXT[] NOT NULL DEFAULT '{}',
+    active     BOOLEAN NOT NULL DEFAULT true,
+    created_by TEXT DEFAULT 'NA',
+    data       JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE SEQUENCE IF NOT EXISTS wh_id_seq START WITH 1000;
+`;
+pool.query(WH_MIGRATE).catch(e => console.error('Webhooks migrate:', e.message));
+
+function whRow(r) {
+  return {
+    id: r.id, displayId: r.display_id, name: r.name, module: r.module, vendor: r.vendor,
+    triggers: r.triggers || [], active: r.active, createdBy: r.created_by, data: r.data,
+    createdOn: r.created_at, updatedAt: r.updated_at
+  };
+}
+
+app.get('/api/webhooks', async (req, res) => {
+  try {
+    const rows = await q('SELECT * FROM wh_webhooks ORDER BY created_at DESC');
+    res.json({ ok: true, webhooks: rows.map(whRow) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.get('/api/webhooks/:id', async (req, res) => {
+  try {
+    const row = await q1('SELECT * FROM wh_webhooks WHERE id = $1', [req.params.id]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, webhook: whRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.post('/api/webhooks', async (req, res) => {
+  try {
+    const d = req.body || {};
+    if (!d.name || !d.name.trim()) return res.status(400).json({ ok: false, error: 'Webhook name is required' });
+    const idRow = await q1(`SELECT nextval('wh_id_seq') AS id`);
+    const id = String(idRow.id);
+    const displayId = String(Math.floor(1000000000 + Math.random() * 9000000000));
+    const row = await q1(`
+      INSERT INTO wh_webhooks (id, display_id, name, module, vendor, triggers, created_by, data)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+      RETURNING *
+    `, [id, displayId, d.name.trim(), d.module || '', d.vendor || '', d.triggers || [], d.createdBy || 'Internal User', JSON.stringify(d)]);
+    res.json({ ok: true, webhook: whRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// Saves the whole Manage Connector payload (all 4 steps) in one call — mirrors the
+// wizard's single "Save"/"Preview & Test Webhook" action on finish.
+app.put('/api/webhooks/:id', async (req, res) => {
+  try {
+    const d = req.body || {};
+    const row = await q1(`
+      UPDATE wh_webhooks SET
+        name     = COALESCE($2, name),
+        module   = COALESCE($3, module),
+        vendor   = COALESCE($4, vendor),
+        triggers = COALESCE($5, triggers),
+        data     = $6::jsonb,
+        updated_at = now()
+      WHERE id = $1
+      RETURNING *
+    `, [req.params.id, d.name || null, d.module || null, d.vendor || null, d.triggers || null, JSON.stringify(d)]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, webhook: whRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.put('/api/webhooks/:id/status', async (req, res) => {
+  try {
+    const { active } = req.body;
+    const row = await q1(`
+      UPDATE wh_webhooks SET active = $2, updated_at = now() WHERE id = $1 RETURNING *
+    `, [req.params.id, !!active]);
+    if (!row) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, webhook: whRow(row) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.delete('/api/webhooks/:id', async (req, res) => {
+  try {
+    await q('DELETE FROM wh_webhooks WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // ── Limited View Mappings ────────────────────────────────────────────────────
 // Write-through cache: GETs are always served from memory (zero DB round-trip).
 // Writes go to DB first, then update the cache; on DB failure the cache acts as
