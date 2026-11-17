@@ -1017,6 +1017,59 @@ app.post('/api/admin-settings', async (req, res) => {
   } catch(e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ── Redacto Consent Management webhook ──────────────────────────────────────
+// Receives consent.granted / consent.withdrawn / consent.updated events pushed
+// by Redacto (configured in Settings > Account Setup > Consent Management) and
+// stores them so the platform's own consent cache can be reconciled. See
+// /docs/redacto-webhook-api.md for the full contract.
+const REDACTO_MIGRATE = `
+  CREATE TABLE IF NOT EXISTS redacto_consent_events (
+    id            BIGSERIAL PRIMARY KEY,
+    event_type    TEXT NOT NULL,
+    channel       TEXT,
+    contact_ref   TEXT,
+    consent_status TEXT,
+    workspace_id  TEXT,
+    raw_payload   JSONB NOT NULL DEFAULT '{}',
+    received_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+`;
+pool.query(REDACTO_MIGRATE).catch(e => console.error('Redacto migrate:', e.message));
+
+const REDACTO_EVENT_TYPES = ['consent.granted', 'consent.withdrawn', 'consent.updated'];
+
+app.post('/api/redacto/webhook', async (req, res) => {
+  try {
+    const authHeader = req.get('authorization') || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    const row = await q1('SELECT value FROM admin_settings WHERE key = $1', ['sec-accsettings-extra::consent_management']);
+    const saved = row ? JSON.parse(row.value) : {};
+    const redacto = saved.redacto || {};
+    if (!redacto.enabled) return res.status(403).json({ ok: false, error: 'Redacto sync is not enabled for this workspace' });
+    if (redacto.apiKey && bearer !== redacto.apiKey) return res.status(401).json({ ok: false, error: 'Invalid or missing bearer token' });
+
+    const { event, channel, contact, consent_status, workspace_id } = req.body || {};
+    if (!event || REDACTO_EVENT_TYPES.indexOf(event) === -1) {
+      return res.status(400).json({ ok: false, error: 'event must be one of: ' + REDACTO_EVENT_TYPES.join(', ') });
+    }
+    const contactRef = (contact && (contact.email || contact.phone || contact.id)) || null;
+    await q(
+      `INSERT INTO redacto_consent_events (event_type, channel, contact_ref, consent_status, workspace_id, raw_payload)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+      [event, channel || null, contactRef, consent_status || null, workspace_id || null, JSON.stringify(req.body || {})]
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.get('/api/redacto/webhook/events', async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
+    const rows = await q('SELECT * FROM redacto_consent_events ORDER BY received_at DESC LIMIT $1', [limit]);
+    res.json({ ok: true, events: rows });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // ── Tiny in-memory write-through cache for Day Planner / Workflow Builder ──────
 // GETs happen far more often than POSTs (every page load, every time either
 // page opens) and a POST already carries the complete new state, so there's

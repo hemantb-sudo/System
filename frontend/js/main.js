@@ -4,7 +4,7 @@
     : 'https://system-uf5p.onrender.com';
 
         function hideAllPanels() {
-            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','webhooks-view'].forEach(function(id) {
+            ['org-profile-form','manage-accounts-view','account-notification-view','consent-management-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','webhooks-view'].forEach(function(id) {
                 var el = document.getElementById(id);
                 if (el) { el.classList.remove('active'); el.style.display = ''; }
             });
@@ -57,6 +57,12 @@
             var instSel = document.querySelector('.institute-selector');
             if (instSel) instSel.style.display = 'none';
             if (window.anInit) window.anInit();
+        }
+        function openConsentManagement() {
+            _showPanel('consent-management-view', 'Consent Management', 'acc-accsettings');
+            var instSel = document.querySelector('.institute-selector');
+            if (instSel) instSel.style.display = 'none';
+            if (window.cmInit) window.cmInit();
         }
         function openApiKeysView() {
             _showPanel('api-keys-view', 'API Keys', 'acc-integrations');
@@ -3592,7 +3598,7 @@
             // Show the section list, hide all panels
             hideAllPanels();
             // Explicitly hide non-section panels so they never bleed through
-            ['org-profile-form','manage-accounts-view','account-notification-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','mets-config-view','webhooks-view'].forEach(function(id){
+            ['org-profile-form','manage-accounts-view','account-notification-view','consent-management-view','rename-tags-view','user-default-page-view','limited-view-view','api-keys-view','mets-config-view','webhooks-view'].forEach(function(id){
                 var el = document.getElementById(id); if (el) el.style.display = 'none';
             });
             var dc = document.querySelector('.stg-detail-content');
@@ -3993,49 +3999,164 @@
             panel.remove();
         }
 
-        // Bespoke inline-expand panel for Account Setup > "Telephony Version Config"
-        function stgConfigureTelephonyVersion(btn) {
-            var card = btn.closest('.stg-row-card');
-            if (!card) return;
-            var next = card.nextElementSibling;
-            if (next && next.classList.contains('stg-row-configure-panel')) { next.remove(); return; }
-            var rows = card.parentElement;
-            if (rows) { var openPanel = rows.querySelector('.stg-row-configure-panel'); if (openPanel) openPanel.remove(); }
-            var saved = STG_SETTINGS_CACHE[stgRowKey(card)];
-            var savedVersion = (saved && saved.version) || 'Select';
-            var vOpts = ['Select', 'V1', 'V2'].map(function (o) { return '<option' + (o === savedVersion ? ' selected' : '') + '>' + o + '</option>'; }).join('');
-            var panel = document.createElement('div');
-            panel.className = 'stg-row-card stg-row-configure-panel';
-            panel.innerHTML =
-                '<div style="width:100%;">' +
-                    '<div style="padding:10px 14px;border:1px solid #BFDBFE;background:#EFF6FF;border-radius:6px;font-size:12.5px;color:#374151;margin-bottom:14px;">' +
-                        '<strong>Call Note:</strong> Upgrading from V1 to V2 (or vice versa) will impact your integration, requiring changes to all endpoints and to be re-configured on the vendor panel.' +
-                    '</div>' +
-                    '<div class="stg-row-card-text"><div class="stg-row-card-name" style="font-weight:400;">Version</div></div>' +
-                    '<select id="stgTelephonyVersionSelect" style="margin-top:8px;padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;background:#fff;">' + vOpts + '</select>' +
-                    '<div style="display:flex;justify-content:flex-end;margin-top:14px;">' +
-                        '<button class="stg-row-card-btn" style="border-color:#2979d4;color:#2979d4;" onclick="stgSaveTelephonyVersion(this)">Save</button>' +
-                    '</div>' +
-                '</div>';
-            card.insertAdjacentElement('afterend', panel);
-        }
-
-        function stgSaveTelephonyVersion(btn) {
-            var panel = btn.closest('.stg-row-configure-panel');
-            if (!panel) return;
-            var card = panel.previousElementSibling;
-            var select = panel.querySelector('#stgTelephonyVersionSelect');
-            var version = select ? select.value : 'Select';
-            var isSet = version !== 'Select';
-            if (card) {
-                var statusEl = card.querySelector('[class^="stg-status-"]');
-                if (statusEl) {
-                    statusEl.className = isSet ? 'stg-status-configured' : 'stg-status-inactive';
-                    statusEl.textContent = isSet ? 'Configured' : 'Not Set';
-                }
-                stgSaveSetting(stgRowKey(card), { version: version, status: isSet ? 'Configured' : 'Not Set' });
+        // Consent Management — standalone page (Account Setup > "Consent Management"),
+        // mirroring Account Notification's page behavior: its own header/body, an empty
+        // state when unconfigured, a summary view once set up, and an inline form to
+        // configure/edit — rather than an inline-expand row panel.
+        var CM_CHANNELS = ['Email', 'SMS', 'WhatsApp', 'Voice / Call'];
+        var CM_KEY = 'sec-accsettings-extra::consent_management';
+        function cmGetSaved() { return STG_SETTINGS_CACHE[CM_KEY] || {}; }
+        window.cmInit = function () {
+            var saved = cmGetSaved();
+            var isSet = saved.status === 'Configured';
+            document.getElementById('cm-form-page').style.display = 'none';
+            if (isSet) {
+                cmRenderSummary(saved);
+                document.getElementById('cm-empty-page').style.display = 'none';
+                document.getElementById('cm-summary-page').style.display = 'flex';
+                document.getElementById('cm-header-btn').style.display = 'flex';
+            } else {
+                document.getElementById('cm-summary-page').style.display = 'none';
+                document.getElementById('cm-empty-page').style.display = 'flex';
+                document.getElementById('cm-header-btn').style.display = 'none';
             }
-            panel.remove();
+        };
+        // Small stroke-style icon per channel, reused in both the summary's channel
+        // cards and the form's channel checklist so the two stay visually consistent.
+        var CM_CHANNEL_ICONS = {
+            'Email': '<path d="M4 4h16v16H4z"/><path d="M4 6l8 7 8-7"/>',
+            'SMS': '<path d="M4 4h16v12H8l-4 4V4z"/>',
+            'WhatsApp': '<path d="M12 2a10 10 0 0 0-8.5 15.2L2 22l4.9-1.5A10 10 0 1 0 12 2z"/><path d="M8.5 8.5c.3 2.5 2.7 4.9 5.2 5.2"/>',
+            'Voice / Call': '<path d="M3 5a2 2 0 0 1 2-2h2l2 5-2 1a12 12 0 0 0 6 6l1-2 5 2v2a2 2 0 0 1-2 2A16 16 0 0 1 3 5z"/>'
+        };
+        function cmChannelIconSvg(ch, color) {
+            return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (CM_CHANNEL_ICONS[ch] || '') + '</svg>';
+        }
+        function cmRenderSummary(saved) {
+            var channels = saved.channels || [];
+            var redacto = saved.redacto || {};
+
+            var kpiRow = document.getElementById('cm-kpi-row');
+            if (kpiRow) {
+                var enabled = saved.enabled !== false;
+                kpiRow.innerHTML =
+                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid ' + (enabled ? '#16a34a' : '#9ca3af') + ';">' +
+                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Status</div>' +
+                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (enabled ? 'Enabled' : 'Disabled') + '</div>' +
+                    '</div>' +
+                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid #2563eb;">' +
+                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Channels Protected</div>' +
+                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + channels.length + ' / ' + CM_CHANNELS.length + '</div>' +
+                    '</div>' +
+                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid #d97706;">' +
+                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Default Status</div>' +
+                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (saved.defaultStatus || '–') + '</div>' +
+                    '</div>' +
+                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid ' + (redacto.enabled ? '#111827' : '#9ca3af') + ';">' +
+                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Redacto Sync</div>' +
+                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (redacto.enabled ? 'Connected' : 'Not Connected') + '</div>' +
+                    '</div>';
+            }
+
+            var grid = document.getElementById('cm-channel-grid');
+            if (grid) {
+                grid.innerHTML = CM_CHANNELS.map(function (ch) {
+                    var required = channels.indexOf(ch) !== -1;
+                    var color = required ? '#2563eb' : '#9ca3af';
+                    return '<div class="cm-channel-card"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">' +
+                            '<div style="width:26px;height:26px;border-radius:7px;background:' + (required ? '#eff6ff' : '#f3f4f6') + ';display:flex;align-items:center;justify-content:center;flex-shrink:0;">' + cmChannelIconSvg(ch, color) + '</div>' +
+                            '<div class="cm-ch-name" style="margin-bottom:0;">' + ch + '</div>' +
+                        '</div>' +
+                        '<span class="' + (required ? 'stg-status-configured' : 'stg-status-inactive') + '">' + (required ? 'Consent Required' : 'Not Required') + '</span></div>';
+                }).join('');
+            }
+
+            var defEl = document.getElementById('cm-sum-default'); if (defEl) defEl.textContent = saved.defaultStatus || '–';
+            var capEl = document.getElementById('cm-sum-capture'); if (capEl) capEl.textContent = saved.capturePoint || '–';
+            var remEl = document.getElementById('cm-sum-reminder'); if (remEl) remEl.textContent = (saved.reminderDays !== undefined ? saved.reminderDays + ' days' : '–');
+
+            var redactoCard = document.getElementById('cm-sum-redacto-card');
+            if (redactoCard) {
+                if (redacto.enabled) {
+                    redactoCard.style.display = 'block';
+                    document.getElementById('cm-sum-redacto').innerHTML = '<span class="stg-status-configured">Connected</span>';
+                    document.getElementById('cm-sum-redacto-env').textContent = redacto.environment || '–';
+                    document.getElementById('cm-sum-redacto-ws').textContent = redacto.workspaceId || '–';
+                    document.getElementById('cm-sum-redacto-checkapi').textContent = redacto.checkApiBeforeSend !== false ? 'On' : 'Off';
+                } else {
+                    redactoCard.style.display = 'none';
+                }
+            }
+        }
+        function cmToggleRedactoFields() {
+            var on = document.getElementById('cmRedactoEnabled').checked;
+            document.getElementById('cm-redacto-fields').style.display = on ? 'block' : 'none';
+        }
+        function cmCopyRedactoWebhook(btn) {
+            var input = document.getElementById('cmRedactoWebhook');
+            input.select();
+            navigator.clipboard && navigator.clipboard.writeText(input.value).catch(function(){});
+            var original = btn.textContent;
+            btn.textContent = 'Copied';
+            setTimeout(function(){ btn.textContent = original; }, 1500);
+        }
+        function cmShowForm() {
+            var saved = cmGetSaved();
+            var enabled = saved.enabled !== false;
+            var savedChannels = saved.channels || CM_CHANNELS.slice();
+            document.getElementById('cmEnabled').checked = enabled;
+            document.getElementById('cmDefault').value = saved.defaultStatus || 'Opt-out';
+            document.getElementById('cmCapture').value = saved.capturePoint || 'Registration Form';
+            document.getElementById('cmReminder').value = saved.reminderDays !== undefined ? saved.reminderDays : 180;
+            document.getElementById('cm-channel-checks').innerHTML = CM_CHANNELS.map(function (ch) {
+                var checked = savedChannels.indexOf(ch) !== -1 ? ' checked' : '';
+                return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;padding:6px 0;">' +
+                    '<input type="checkbox" class="cmChannelCheck" value="' + ch + '"' + checked + '>' +
+                    cmChannelIconSvg(ch, '#6b7280') + ch +
+                '</label>';
+            }).join('');
+            var redacto = saved.redacto || {};
+            document.getElementById('cmRedactoEnabled').checked = !!redacto.enabled;
+            document.getElementById('cmRedactoEnv').value = redacto.environment || 'Sandbox';
+            document.getElementById('cmRedactoWorkspace').value = redacto.workspaceId || '';
+            document.getElementById('cmRedactoApiKey').value = redacto.apiKey || '';
+            document.getElementById('cmRedactoCheckApi').checked = redacto.checkApiBeforeSend !== false;
+            cmToggleRedactoFields();
+            document.getElementById('cm-empty-page').style.display = 'none';
+            document.getElementById('cm-summary-page').style.display = 'none';
+            document.getElementById('cm-form-page').style.display = 'flex';
+        }
+        function cmCancelForm() { cmInit(); }
+        function cmSaveConfig() {
+            var enabled = document.getElementById('cmEnabled').checked;
+            var channels = Array.prototype.filter.call(document.querySelectorAll('.cmChannelCheck'), function (c) { return c.checked; })
+                .map(function (c) { return c.value; });
+            var defaultStatus = document.getElementById('cmDefault').value;
+            var capturePoint = document.getElementById('cmCapture').value;
+            var reminderDays = parseInt(document.getElementById('cmReminder').value, 10) || 0;
+            var redactoEnabled = document.getElementById('cmRedactoEnabled').checked;
+            var redacto = {
+                enabled: redactoEnabled,
+                environment: document.getElementById('cmRedactoEnv').value,
+                workspaceId: document.getElementById('cmRedactoWorkspace').value.trim(),
+                apiKey: document.getElementById('cmRedactoApiKey').value.trim(),
+                checkApiBeforeSend: document.getElementById('cmRedactoCheckApi').checked,
+                webhookUrl: document.getElementById('cmRedactoWebhook').value
+            };
+            var isSet = enabled && channels.length > 0;
+            var value = {
+                enabled: enabled, channels: channels, defaultStatus: defaultStatus,
+                capturePoint: capturePoint, reminderDays: reminderDays, redacto: redacto,
+                status: isSet ? 'Configured' : 'Not Set'
+            };
+            stgSaveSetting(CM_KEY, value);
+            // Keep the Account Setup list's own row badge for this item in sync.
+            document.querySelectorAll('.stg-section .stg-row-card').forEach(function (card) {
+                if (stgRowKey(card) !== CM_KEY) return;
+                var statusEl = card.querySelector('[class^="stg-status-"]');
+                if (statusEl) { statusEl.className = isSet ? 'stg-status-configured' : 'stg-status-inactive'; statusEl.textContent = isSet ? 'Configured' : 'Not Set'; }
+            });
+            cmInit();
         }
 
         // Selects one Business Hours tile (24x7 / 24x5 / Custom) and clears the others —

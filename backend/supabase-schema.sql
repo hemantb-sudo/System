@@ -211,6 +211,18 @@ CREATE TABLE IF NOT EXISTS wh_webhooks (
 );
 CREATE SEQUENCE IF NOT EXISTS wh_id_seq START WITH 1000;
 
+-- ── Redacto Consent Management webhook events ────────────────────────────────
+CREATE TABLE IF NOT EXISTS redacto_consent_events (
+  id            BIGSERIAL PRIMARY KEY,
+  event_type    TEXT NOT NULL,
+  channel       TEXT,
+  contact_ref   TEXT,
+  consent_status TEXT,
+  workspace_id  TEXT,
+  raw_payload   JSONB NOT NULL DEFAULT '{}',
+  received_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ── Seed pools ────────────────────────────────────────────────────────────────
 INSERT INTO mets_pools (pool, label, total) VALUES
   ('unallocated',   'Unallocated',   0),
