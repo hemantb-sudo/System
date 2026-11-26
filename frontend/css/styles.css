@@ -1695,12 +1695,205 @@
         #account-notification-view.active{display:flex}
         #consent-management-view{display:none;flex:1;flex-direction:column;overflow:hidden}
         #consent-management-view.active{display:flex}
-        .cm-channel-card{background:#fff;border:1px solid #e5e9f2;border-radius:12px;padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
-        .cm-channel-card .cm-ch-name{font-size:13.5px;font-weight:700;color:#111827;margin-bottom:8px}
-        .cm-summary-row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #f1f5f9;font-size:13px}
-        .cm-summary-row:last-child{border-bottom:none}
-        .cm-summary-row .cm-sum-label{color:#6b7280}
-        .cm-summary-row .cm-sum-value{color:#111827;font-weight:600}
+        /* ---------- Consent Management (DPDP) ---------- */
+        /* Full-page takeover: fills .stg-detail-content edge to edge, like Limited View */
+        #consent-management-view{--cm-pad:24px;--cm-bd:#e8eaee;--cm-ink:#1a2236;display:none;position:absolute;inset:0;flex-direction:column;overflow:hidden;background:#f0f2f7}
+        #consent-management-view.active{display:flex}
+        .cm-pghdr{background:#fff;border-bottom:1px solid var(--cm-bd);padding:14px var(--cm-pad);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-shrink:0}
+        /* Section tabs — same plain underline pattern as Opportunity Manager's Lists / Fields / Tabs */
+        .cm-tabbar{background:#fff;border-bottom:1px solid var(--cm-bd);padding:0 var(--cm-pad);display:flex;gap:28px;flex-shrink:0}
+        .cm-tab{position:relative;height:44px;padding:0;border:none;background:none;font-family:inherit;font-size:14px;font-weight:600;color:#667085;cursor:pointer;transition:color .12s}
+        .cm-tab:hover{color:#344054}
+        .cm-tab.active{color:#4285f4}
+        .cm-tab.active::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:#4285f4;border-radius:2px 2px 0 0}
+        .cm-tabpanel{display:none}
+        .cm-tabpanel.active{display:block}
+        .cm-pghdr-l{display:flex;align-items:flex-start;gap:13px;min-width:0}
+        .cm-pgicon{width:42px;height:42px;border-radius:11px;background:#eef4ff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+        .cm-pgtxt{min-width:0}
+        .cm-pgtitle-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:26px}
+        .cm-pgtitle{font-size:20px;font-weight:700;color:var(--cm-ink);letter-spacing:-.3px;line-height:1.3;white-space:nowrap}
+        .cm-pgdesc{font-size:12.5px;color:#64748b;line-height:1.55;margin-top:3px;max-width:720px}
+        .cm-info{color:#b4bcc9;display:inline-flex;cursor:help}
+        .cm-info:hover{color:#8a93a3}
+        .cm-reg-badge{display:inline-flex;align-items:center;height:21px;padding:0 9px;background:#eef2ff;color:#4338ca;border:1px solid #d9ddff;border-radius:6px;font-size:10.5px;font-weight:700;letter-spacing:.04em;white-space:nowrap}
+        #cm-page{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;padding:16px var(--cm-pad) 28px;box-sizing:border-box}
+        .cm-card{background:#fff;border:1px solid var(--cm-bd);border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+        .cm-card-hd{display:flex;align-items:flex-start;gap:11px;padding:16px 22px;border-bottom:1px solid #eef0f3}
+        .cm-card-ico{width:32px;height:32px;border-radius:8px;background:#eef4ff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+        .cm-card-hd-txt{min-width:0}
+        .cm-card-title{font-size:14.5px;font-weight:650;color:var(--cm-ink);line-height:1.35}
+        .cm-card-sub{font-size:12.5px;color:#64748b;margin-top:2px;line-height:1.5}
+        .cm-card-bd{padding:22px}
+        .cm-card-bd>.cm-field{max-width:420px}
+        .cm-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+        .cm-help{font-size:12px;color:#98a2b3;line-height:1.5;margin-top:1px}
+        /* flex-wrap, not an auto-fit grid: a percentage inside minmax() collapses
+           the repeat count to 1 in Chrome and stacks the columns instead. */
+        .cm-fgrid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:20px 28px}
+        .cm-fgrid>.cm-field{flex:1 1 300px;max-width:420px}
+        .cm-input-text{width:100%;box-sizing:border-box;height:40px;padding:0 12px;border:1px solid #dfe3ea;border-radius:8px;font-family:inherit;font-size:13.5px;color:var(--cm-ink);background:#fff;cursor:text;transition:border-color .12s,box-shadow .12s}
+        .cm-input-text::placeholder{color:#aeb4bf}
+        .cm-input-text:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.1)}
+        .cm-label{font-size:13px;font-weight:600;color:#344054}
+        .cm-select{width:100%;box-sizing:border-box;height:40px;padding:0 36px 0 12px;border:1px solid #dfe3ea;border-radius:8px;font-family:inherit;font-size:13.5px;color:var(--cm-ink);background-color:#fff;cursor:pointer;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238a93a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;transition:border-color .12s,box-shadow .12s}
+        .cm-select:hover{border-color:#c3cad6}
+        .cm-select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.1)}
+
+        /* Notice Settings — one card per notice, each with its own JSON key mapping */
+        .cm-notice-item{border:1px solid #e8eaee;border-radius:10px;padding:16px 18px;background:#fafbfc}
+        .cm-notice-item+.cm-notice-item{margin-top:14px}
+        .cm-notice-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px}
+        .cm-notice-row>.cm-field{flex:1 1 220px;max-width:340px}
+        /* An invisible label, identical to its siblings', reserves the same header
+           height so the delete button lines up with the inputs beside it — not with
+           the labels above them — without a hard-coded offset. */
+        .cm-notice-del-wrap{flex-shrink:0;display:flex;flex-direction:column;gap:7px}
+        .cm-notice-del-wrap>.cm-label{visibility:hidden}
+        .cm-notice-del{flex-shrink:0;width:40px;height:40px;border:1px solid #f3d4d4;border-radius:8px;background:#fff;color:#b42318;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,border-color .12s}
+        .cm-notice-del:hover{background:#fef3f2}
+        .cm-notice-map{margin-top:16px;padding-top:14px;border-top:1px dashed #e2e5ea}
+        .cm-map-hd{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+        .cm-map-title{font-size:12.5px;font-weight:650;color:#344054}
+        .cm-map-rows{display:flex;flex-direction:column;gap:10px}
+        .cm-map-row{display:flex;align-items:center;gap:10px}
+        .cm-map-row>.cm-input-text,.cm-map-row>.cm-map-fsel{flex:1 1 0;min-width:0}
+        .cm-map-arrow{flex-shrink:0;color:#98a2b3;font-size:13px}
+        .cm-map-del{flex-shrink:0;width:32px;height:32px;border:none;border-radius:7px;background:none;color:#98a2b3;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,color .12s}
+        .cm-map-del:hover{background:#fef3f2;color:#d92d20}
+        .cm-map-footer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+        .cm-map-footer-actions .cm-map-add{margin-top:10px}
+        .cm-map-add{margin-top:10px;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:none;background:none;color:#4285f4;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;border-radius:6px}
+        .cm-map-add:hover{background:#eef4ff}
+        .cm-add-btn{margin-top:16px;display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 16px;border:1px dashed #4285f4;border-radius:8px;background:#fff;color:#4285f4;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:background .12s,border-color .12s}
+        .cm-add-btn:hover{background:#eef4ff;border-color:#3367d6}
+        .cm-notice-empty{font-size:12.5px;color:#98a2b3;padding:4px 2px 14px}
+
+        /* Lead Origin Source — multi-select chip field + shared fixed-position panel.
+           Fixed single-line height regardless of how many chips are selected: the
+           chip tray scrolls horizontally internally instead of wrapping the button
+           tall, which would otherwise drag every sibling field out of alignment. */
+        .cm-field--origin{position:relative}
+        .cm-msel-btn{width:100%;box-sizing:border-box;height:40px;padding:0 32px 0 10px;border:1px solid #dfe3ea;border-radius:8px;background:#fff;font-family:inherit;cursor:pointer;display:flex;align-items:center;text-align:left;position:relative;transition:border-color .12s,box-shadow .12s}
+        .cm-msel-btn:hover{border-color:#c3cad6}
+        .cm-msel-btn.open{border-color:#4285f4;box-shadow:0 0 0 3px rgba(66,133,244,.12)}
+        .cm-msel-content{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;flex:1;min-width:0;height:100%;overflow-x:auto;scrollbar-width:thin}
+        .cm-msel-content::-webkit-scrollbar{height:4px}
+        .cm-msel-content::-webkit-scrollbar-thumb{background:#d7dbe3;border-radius:2px}
+        .cm-msel-content::-webkit-scrollbar-thumb:hover{background:#b9bfc9}
+        .cm-msel-content::-webkit-scrollbar-track{background:transparent}
+        .cm-msel-placeholder{color:#aeb4bf;font-size:13.5px;white-space:nowrap}
+        .cm-msel-chip{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;background:#eef2ff;color:#3730a3;font-size:11.5px;font-weight:600;padding:3px 5px 3px 9px;border-radius:999px;white-space:nowrap}
+        .cm-msel-chip-x{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;cursor:pointer;color:#4f46e5;transition:background .12s}
+        .cm-msel-chip-x:hover{background:#c7d2fe}
+        /* A mask (not an overlay) fades whatever is actually underneath — chip color
+           included — rather than painting a solid rectangle over it. Only applied
+           once JS confirms the tray truly has more content than fits. */
+        .cm-msel-content.cm-msel-content--overflow{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to right,#000 calc(100% - 22px),transparent 100%)}
+        .cm-msel-caret{position:absolute;right:11px;top:50%;transform:translateY(-50%);pointer-events:none;color:#8a93a3;flex-shrink:0}
+        .cm-msel-error{font-size:11.5px;color:#b42318;margin-top:6px;line-height:1.5}
+        .cm-msel-panel{position:fixed;z-index:99999;background:#fff;border:1px solid #e2e5ea;border-radius:10px;box-shadow:0 8px 28px rgba(16,24,40,.16);padding:8px;max-height:280px;overflow-y:auto}
+        .cm-msel-group-label{font-size:10.5px;font-weight:700;color:#98a2b3;text-transform:uppercase;letter-spacing:.04em;padding:9px 8px 5px}
+        .cm-msel-group-label:first-child{padding-top:5px}
+        .cm-msel-opt{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;font-size:13px;color:#344054;cursor:pointer}
+        .cm-msel-opt:hover{background:#f6f7f9}
+        .cm-msel-opt input{width:14px;height:14px;accent-color:#2563eb;cursor:pointer;flex-shrink:0}
+        .cm-msel-opt.disabled{color:#c3cad6;cursor:not-allowed}
+        .cm-msel-opt.disabled:hover{background:none}
+        .cm-msel-opt.disabled input{cursor:not-allowed}
+        .cm-msel-used{margin-left:auto;font-size:10px;font-weight:600;color:#b42318;background:#fef3f2;padding:2px 8px;border-radius:999px;white-space:nowrap;flex-shrink:0}
+
+        @media (max-width:900px){ #consent-management-view{--cm-pad:16px} }
+
+        /* ---------- Consent Fields (master list + Create/Edit drawer) ---------- */
+        /* Dynamic / Logic sub-tabs — same pill-style pattern as the Opportunity
+           Manager reference's Fields sub-tabs. */
+        .cf-subtabbar{display:inline-flex;background:#f2f4f7;border-radius:9px;padding:3px;gap:2px;margin-bottom:16px}
+        .cf-subtab{height:32px;padding:0 16px;border:none;border-radius:7px;background:none;font-family:inherit;font-size:13px;font-weight:600;color:#667085;cursor:pointer;transition:background .12s,color .12s}
+        .cf-subtab:hover{color:#344054}
+        .cf-subtab.active{background:#fff;color:#101828;box-shadow:0 1px 2px rgba(16,24,40,.08)}
+        .cf-subtabpanel{display:none}
+        .cf-subtabpanel.active{display:block}
+
+        /* Processing Logic rule list */
+        .cl-cond-text{font-size:13px;color:#344054}
+        .cl-cond-text b{color:#101828;font-weight:650}
+        .cl-outcome-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:11.5px;font-weight:600;background:#fef3f2;color:#b42318;white-space:nowrap}
+        .cl-outcome-pill.is-inactive{background:#f2f4f7;color:#98a2b3}
+
+        /* Create/Edit Rule drawer */
+        .cl-cond-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;padding:16px;background:#fafbfc;border:1px solid #e8eaee;border-radius:10px;margin-bottom:18px}
+        .cl-cond-tag{flex-shrink:0;height:40px;display:flex;align-items:center;font-size:11px;font-weight:700;letter-spacing:.04em;color:#98a2b3;padding-bottom:1px}
+        .cl-outcome{display:flex;gap:11px;background:#fef3f2;border:1px solid #fecdca;border-radius:10px;padding:13px 16px;font-size:12.5px;color:#7a271a;line-height:1.6;margin-bottom:18px}
+        .cl-outcome svg{flex-shrink:0;margin-top:1px}
+
+        /* Map Extracted Keys drawer (Notice Settings — Upload Sample JSON) */
+        #ukDrawer{width:560px}
+        .uk-subtitle{font-size:12px;color:#667085;margin-top:3px}
+        .uk-hd-row{display:flex;gap:14px;padding:0 2px 8px;font-size:11px;font-weight:700;color:#98a2b3;text-transform:uppercase;letter-spacing:.04em}
+        .uk-hd-row span:first-child{flex:1 1 0;min-width:0}
+        .uk-hd-row span:last-child{flex:0 0 190px}
+        .uk-row{display:flex;align-items:center;gap:14px;padding:10px 2px;border-bottom:1px solid #f1f3f6}
+        .uk-row:last-child{border-bottom:none}
+        .uk-path{flex:1 1 0;min-width:0}
+        .uk-path code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;font-weight:600;color:#101828;word-break:break-all}
+        .uk-val{font-size:11.5px;color:#98a2b3;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .uk-sel{flex:0 0 190px;height:36px;font-size:12.5px}
+
+        .cf-search{display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;border:1px solid #dfe3ea;border-radius:8px;background:#fff;color:#98a2b3;max-width:340px;margin-bottom:16px;transition:border-color .12s,box-shadow .12s}
+        .cf-search:focus-within{border-color:#4285f4;box-shadow:0 0 0 3px rgba(66,133,244,.12);color:#4285f4}
+        .cf-search input{flex:1;min-width:0;border:none;outline:none;font-family:inherit;font-size:13.5px;color:#101828;background:transparent}
+        .cf-search input::placeholder{color:#aeb4bf}
+        .cf-search-clear{flex-shrink:0;width:20px;height:20px;border:none;border-radius:50%;background:none;color:#98a2b3;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,color .12s}
+        .cf-search-clear:hover{background:#f2f4f7;color:#667085}
+        .cf-table-wrap{border:1px solid #e8eaee;border-radius:10px;overflow-x:auto}
+        .cf-table{width:100%;min-width:640px;border-collapse:collapse}
+        .cf-table th{background:#fafbfc;padding:10px 14px;text-align:left;font-size:11px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;border-bottom:1px solid #eef0f3}
+        .cf-table td{padding:11px 14px;border-bottom:1px solid #f1f3f6;font-size:13px;color:#344054;vertical-align:middle}
+        .cf-table tbody tr:last-child td{border-bottom:none}
+        .cf-table tbody tr:hover{background:#fafbfc}
+        .cf-fname{font-weight:650;color:#101828}
+        .cf-fkey{font-size:11.5px;color:#98a2b3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-top:1px}
+        .cf-ftype{display:inline-flex;align-items:center;gap:7px;color:#344054}
+        .cf-ftype-ico{width:22px;height:22px;border-radius:6px;background:#eef4ff;color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+        .cf-sens-yes{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:600;background:#fef3f2;color:#b42318}
+        .cf-sens-no{font-size:12px;color:#c3cad6}
+        .cf-row-actions{display:flex;gap:4px}
+        .cf-row-btn{width:28px;height:28px;border:none;border-radius:6px;background:none;color:#667085;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .12s,color .12s}
+        .cf-row-btn:hover{background:#f2f4f7;color:#4285f4}
+        .cf-row-btn.danger:hover{background:#fef3f2;color:#d92d20}
+        .cf-empty{font-size:12.5px;color:#98a2b3;padding:18px 2px}
+        /* Centre the empty-state message and the New Field button together when
+           there are no fields yet; a populated table stays left-aligned as normal. */
+        .cm-card-bd.cf-empty-state{text-align:center}
+        .cm-card-bd.cf-empty-state .cm-add-btn{margin-left:auto;margin-right:auto;float:none}
+
+        .cf-overlay{display:none;position:fixed;inset:0;z-index:20000;background:rgba(15,23,42,.35);backdrop-filter:blur(1.5px)}
+        .cf-overlay.open{display:block}
+        .cf-drawer{display:none;position:fixed;top:0;right:0;bottom:0;z-index:20001;width:480px;max-width:94vw;background:#fff;box-shadow:-8px 0 48px rgba(0,0,0,.16);flex-direction:column}
+        .cf-drawer.open{display:flex}
+        .cf-drawer-hd{padding:20px 24px;border-bottom:1px solid #e8eaee;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+        .cf-drawer-title{font-size:15px;font-weight:700;color:#101828}
+        .cf-drawer-close{width:30px;height:30px;border:none;background:#f3f4f6;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#667085;flex-shrink:0}
+        .cf-drawer-close:hover{background:#e5e7eb}
+        .cf-drawer-body{flex:1;overflow-y:auto;padding:22px 24px}
+        .cf-drawer-ft{padding:14px 24px;border-top:1px solid #e8eaee;display:flex;justify-content:flex-end;gap:10px;flex-shrink:0}
+        .cf-btn-ghost{height:38px;padding:0 18px;border:1px solid #d6dae1;border-radius:8px;background:#fff;font-size:13px;font-weight:600;color:#344054;cursor:pointer;font-family:inherit;transition:background .12s}
+        .cf-btn-ghost:hover{background:#f9fafb}
+        .cf-btn-primary{height:38px;padding:0 20px;border:none;border-radius:8px;background:#4285f4;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:background .12s}
+        .cf-btn-primary:hover{background:#3367d6}
+        .cf-req{color:#d92d20}
+        .cf-key{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#475467}
+        .cf-err{display:flex;align-items:center;gap:9px;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#b42318;margin-bottom:16px}
+        .cf-inline-switch{display:flex;align-items:center;justify-content:space-between;gap:16px}
+        .cf-dv-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+        .cf-dv-card{border:1.5px solid #dfe3ea;border-radius:8px;padding:14px 10px;text-align:center;cursor:pointer;font-size:10.5px;font-weight:700;color:#98a2b3;letter-spacing:.03em;text-transform:uppercase;transition:border-color .12s,background .12s}
+        .cf-dv-card:hover{border-color:#c3cad6}
+        .cf-dv-card .cf-dv-big{display:block;font-size:15px;font-weight:800;color:#475467;margin-bottom:5px;letter-spacing:.01em;text-transform:none}
+        .cf-dv-card.selected{border-color:#4285f4;background:#eef4ff;color:#4285f4}
+        .cf-dv-card.selected .cf-dv-big{color:#4285f4}
+        .cf-opt-row{display:flex;align-items:center;gap:10px}
+        .cf-opt-row>.cm-input-text{flex:1;min-width:0}
         .an-body{flex:1;overflow:hidden;display:flex;flex-direction:column;background:#f5f6f9}
         .an-pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:20px;font-size:11.5px;font-weight:600}
         .an-pill-green{background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0}
@@ -2030,7 +2223,8 @@
         .stg-detail-wrap #mets-config-view,
         .stg-detail-wrap #user-default-page-view,
         .stg-detail-wrap #limited-view-view,
-        .stg-detail-wrap #api-keys-view { flex:1; min-width:0; }
+        .stg-detail-wrap #api-keys-view,
+        .stg-detail-wrap #consent-management-view { flex:1; min-width:0; }
         #mets-config-view { display:none; flex:1; flex-direction:column; overflow-y:auto; background:#f5f6f9; }
         #mets-config-view.active { display:flex; }
         .mc-toggle { width:38px;height:22px;border-radius:11px;background:#d1d5db;position:relative;cursor:pointer;transition:background 0.2s;flex-shrink:0; }
@@ -3353,9 +3547,6 @@
 .cm-tbl{width:100%;border-collapse:collapse;border:1px solid #E5E9F2;border-radius:7px;overflow:hidden;margin-top:1px}
 .cm-tbl thead{background:#F8FAFF}
 .cm-tbl th{text-align:left;padding:8px 12px;font-size:11.5px;font-weight:600;color:#4B5776;border-bottom:1px solid #E5E9F2}
-.cm-row{border-bottom:1px solid #F1F5F9;transition:background .12s}
-.cm-row:last-child{border-bottom:none}
-.cm-row:hover{background:#FAFCFF}
 .cm-fc{padding:9px 12px;font-size:12.5px;font-weight:500;color:#1C2534}
 .cm-td{padding:9px 12px;vertical-align:middle}
 .cm-inp{font-family:inherit;font-size:12.5px;font-weight:600;border:1px solid #E5E9F2;border-radius:5px;padding:4px 8px;width:100px;outline:none;text-align:center;transition:.13s;color:#1C2534;background:#fff}

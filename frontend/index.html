@@ -1557,156 +1557,307 @@
 
                 <!-- Consent Management -->
                 <div id="consent-management-view">
-                  <div class="ma-header">
-                    <div><div class="ma-title">Consent Management</div><div style="font-size:11.5px;color:#9ca3af;margin-top:2px;">Capture, track and enforce lead/applicant consent across communication channels</div></div>
-                    <div class="ma-header-actions">
-                      <button id="cm-header-btn" onclick="cmShowForm()" style="display:flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;border:none;border-radius:7px;padding:0 16px;height:34px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(37,99,235,0.3);font-family:inherit;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        Configure
-                      </button>
+
+                  <!-- Page header -->
+                  <div class="cm-pghdr">
+                    <div class="cm-pghdr-l">
+                      <div class="cm-pgicon">
+                        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+                      </div>
+                      <div class="cm-pgtxt">
+                        <div class="cm-pgtitle-row">
+                          <div class="cm-pgtitle">Consent Management Config</div>
+                          <span class="cm-info" title="Configure the Consent Manager registered under the DPDP Act, 2023 and the purposes consent is collected for">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                          </span>
+                          <span class="cm-reg-badge">DPDP ACT 2023</span>
+                        </div>
+                        <div class="cm-pgdesc">Connect the Consent Manager your account is registered with and define the purposes personal data is collected and processed for.</div>
+                      </div>
                     </div>
                   </div>
 
+                  <!-- Section tabs, same pattern as Opportunity Manager's Lists / Fields / Tabs -->
+                  <div class="cm-tabbar">
+                    <button type="button" class="cm-tab active" data-tab="vendor" onclick="cmSwitchTab('vendor')">Vendor &amp; Notice Settings</button>
+                    <button type="button" class="cm-tab" data-tab="fields" onclick="cmSwitchTab('fields')">Consent Fields</button>
+                  </div>
+
                   <div class="an-body">
-                    <!-- EMPTY STATE -->
-                    <div id="cm-empty-page" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 24px;text-align:center;overflow-y:auto;">
-                      <div style="position:relative;width:110px;height:110px;margin:0 auto 26px;">
-                        <div style="width:110px;height:110px;border-radius:50%;background:#fff;border:1px solid #e5e9f2;display:flex;align-items:center;justify-content:center;">
-                          <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#d1d5db" stroke-width="1.2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                        </div>
-                        <div style="position:absolute;bottom:-4px;right:-4px;background:#2563eb;border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:3px solid #f5f6f9;">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        </div>
-                      </div>
-                      <div style="font-size:15px;font-weight:700;color:#111827;margin-bottom:8px;">Consent Management isn't set up yet</div>
-                      <div style="font-size:12.5px;color:#6b7280;line-height:1.7;max-width:380px;margin-bottom:8px;">You haven't configured consent capture yet. Set it up to stop messages from reaching leads/applicants who haven't consented on a given channel.</div>
-                      <div style="font-size:11.5px;color:#9ca3af;margin-bottom:26px;max-width:320px;line-height:1.6;">Settings configured here are global and will apply across all accounts on the platform.</div>
-                      <div style="display:flex;gap:10px;margin-bottom:30px;flex-wrap:wrap;justify-content:center;">
-                        <div class="an-what-card"><div class="an-what-ico" style="background:#eff6ff;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.5"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div><div class="an-what-t">Capture</div><div class="an-what-s">Record consent per channel at registration, landing page or via API</div></div>
-                        <div class="an-what-card"><div class="an-what-ico" style="background:#fef2f2;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="1.5"><path d="M12 2L4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-4z"/></svg></div><div class="an-what-t">Enforce</div><div class="an-what-s">Block messages on a channel for anyone who hasn't consented</div></div>
-                        <div class="an-what-card"><div class="an-what-ico" style="background:#fef3c7;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div><div class="an-what-t">Remind</div><div class="an-what-s">Prompt re-consent on a schedule you define</div></div>
-                      </div>
-                      <button onclick="cmShowForm()" style="display:flex;align-items:center;gap:8px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;border:none;border-radius:8px;padding:11px 26px;font-size:13.5px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(37,99,235,0.3);font-family:inherit;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        Set Up Consent Management
-                      </button>
-                    </div>
+                    <div id="cm-page">
 
-                    <!-- CONFIGURED SUMMARY -->
-                    <div id="cm-summary-page" style="display:none;flex:1;flex-direction:column;overflow-y:auto;padding:24px 32px;">
-                      <div id="cm-kpi-row" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:26px;max-width:860px;"></div>
-
-                      <div style="font-size:13px;font-weight:700;color:#111827;margin-bottom:12px;">Channels</div>
-                      <div id="cm-channel-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:26px;max-width:860px;"></div>
-
-                      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:860px;">
-                        <div style="background:#fff;border:1px solid #e5e9f2;border-left:4px solid #2563eb;border-radius:12px;padding:6px 20px;">
-                          <div style="font-size:12px;font-weight:700;color:#111827;padding:12px 0 2px;">Consent Rules</div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Default status for new leads</span><span class="cm-sum-value" id="cm-sum-default">&ndash;</span></div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Capture point</span><span class="cm-sum-value" id="cm-sum-capture">&ndash;</span></div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Re-consent reminder</span><span class="cm-sum-value" id="cm-sum-reminder">&ndash;</span></div>
-                        </div>
-                        <div id="cm-sum-redacto-card" style="display:none;background:#fff;border:1px solid #e5e9f2;border-left:4px solid #111827;border-radius:12px;padding:6px 20px;">
-                          <div style="display:flex;align-items:center;gap:8px;padding:12px 0 2px;">
-                            <div style="width:18px;height:18px;border-radius:5px;background:#111827;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;font-size:10px;font-weight:800;">R</div>
-                            <span style="font-size:12px;font-weight:700;color:#111827;">Redacto</span>
+                     <div class="cm-tabpanel active" id="cmTab-vendor">
+                      <div class="cm-card">
+                        <div class="cm-card-hd">
+                          <div class="cm-card-ico">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0V8z"/><path d="M12 18v4"/></svg>
                           </div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Status</span><span class="cm-sum-value" id="cm-sum-redacto">&ndash;</span></div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Environment</span><span class="cm-sum-value" id="cm-sum-redacto-env">&ndash;</span></div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Workspace</span><span class="cm-sum-value" id="cm-sum-redacto-ws">&ndash;</span></div>
-                          <div class="cm-summary-row"><span class="cm-sum-label">Consent Check API</span><span class="cm-sum-value" id="cm-sum-redacto-checkapi">&ndash;</span></div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- FORM -->
-                    <div id="cm-form-page" style="display:none;flex-direction:column;flex:1;overflow-y:auto;padding:24px 32px;">
-                      <div style="max-width:560px;background:#fff;border:1px solid #e5e9f2;border-left:4px solid #2563eb;border-radius:12px;padding:24px 26px;">
-                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
-                          <div style="width:28px;height:28px;border-radius:7px;background:#eff6ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2"><path d="M12 2L4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+                          <div class="cm-card-hd-txt">
+                            <div class="cm-card-title">Consent Manager Vendor</div>
+                            <div class="cm-card-sub">Choose the partner that will record and manage consent for this account.</div>
                           </div>
-                          <div style="font-size:14px;font-weight:700;color:#111827;">Consent Rules</div>
                         </div>
-                        <div style="padding:10px 14px;border:1px solid #BFDBFE;background:#EFF6FF;border-radius:6px;font-size:12.5px;color:#374151;margin-bottom:18px;">
-                          <strong>Note:</strong> Once enabled, messages on a selected channel will be blocked for any lead/applicant who has not consented, unless their consent status is manually overridden.
-                        </div>
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;">Enable Consent Management</div>
-                          <label class="ea-toggle"><input type="checkbox" id="cmEnabled"><span class="ea-tg-track"></span></label>
-                        </div>
-                        <div style="padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;margin-bottom:8px;">Channels requiring consent</div>
-                          <div id="cm-channel-checks"></div>
-                        </div>
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;">Default consent status for new leads</div>
-                          <select id="cmDefault" style="padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;background:#fff;">
-                            <option>Opt-in</option><option>Opt-out</option><option>Not Set</option>
-                          </select>
-                        </div>
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;">Consent capture point</div>
-                          <select id="cmCapture" style="padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;background:#fff;">
-                            <option>Registration Form</option><option>Landing Page</option><option>Manual Entry</option><option>API</option>
-                          </select>
-                        </div>
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;">Re-consent reminder (days)</div>
-                          <input type="number" id="cmReminder" min="0" style="width:90px;padding:6px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;text-align:right;">
-                        </div>
-                      </div>
-
-                      <div style="max-width:560px;background:#fff;border:1px solid #e5e9f2;border-left:4px solid #111827;border-radius:12px;padding:24px 26px;margin-top:18px;">
-                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                          <div style="display:flex;align-items:center;gap:10px;">
-                            <div style="width:28px;height:28px;border-radius:7px;background:#111827;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;font-size:12px;font-weight:800;">R</div>
-                            <div style="font-size:14px;font-weight:700;color:#111827;">Redacto Integration</div>
-                          </div>
-                          <a href="/docs/redacto-webhook-api.md" target="_blank" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#2563eb;text-decoration:none;font-weight:600;">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                            API Docs
-                          </a>
-                        </div>
-                        <div style="font-size:11.5px;color:#9ca3af;line-height:1.6;margin-bottom:16px;">Sync consent capture and withdrawals with <a href="https://redacto.ai/products/consent-management" target="_blank" style="color:#2563eb;">Redacto</a>'s Consent Manager — consent collected or withdrawn in Redacto (web, app, phone or paper) is reflected here via webhook, and every send can be checked against Redacto's Consent Check API before going out.</div>
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                          <div style="font-size:13px;color:#334155;">Sync with Redacto</div>
-                          <label class="ea-toggle"><input type="checkbox" id="cmRedactoEnabled" onchange="cmToggleRedactoFields()"><span class="ea-tg-track"></span></label>
-                        </div>
-                        <div id="cm-redacto-fields" style="display:none;">
-                          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                            <div style="font-size:13px;color:#334155;">Environment</div>
-                            <select id="cmRedactoEnv" style="padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;background:#fff;">
-                              <option>Sandbox</option><option>Production</option>
+                        <div class="cm-card-bd">
+                          <div class="cm-field">
+                            <label class="cm-label" for="cmVendor">Select Vendor</label>
+                            <select id="cmVendor" class="cm-select" onchange="cmOnVendorChange()">
+                              <option value="">Select a vendor</option>
+                              <option value="Idify">Idify</option>
+                              <option value="Redacto">Redacto</option>
+                              <option value="Concur">Concur</option>
                             </select>
+                            <div class="cm-help">The vendor must be registered as a Consent Manager with the Data Protection Board of India.</div>
                           </div>
-                          <div style="padding:9px 0;">
-                            <div style="font-size:13px;color:#334155;margin-bottom:6px;">Workspace ID</div>
-                            <input type="text" id="cmRedactoWorkspace" placeholder="e.g. ws_8f3a2c1d" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;">
+                        </div>
+                      </div>
+
+                      <div class="cm-card" id="cmVendorConfigCard" style="margin-top:16px;">
+                        <div class="cm-card-hd">
+                          <div class="cm-card-ico">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0V8z"/><path d="M12 18v4"/></svg>
                           </div>
-                          <div style="padding:9px 0;">
-                            <div style="font-size:13px;color:#334155;margin-bottom:6px;">API Key</div>
-                            <input type="password" id="cmRedactoApiKey" placeholder="Paste the API key from Redacto &gt; Settings &gt; API Keys" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;color:#334155;">
+                          <div class="cm-card-hd-txt">
+                            <div class="cm-card-title">Vendor Configuration</div>
+                            <div class="cm-card-sub">Connect your consent manager account to start syncing consent for this account.</div>
                           </div>
-                          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;">
-                            <div><div style="font-size:13px;color:#334155;">Verify via Consent Check API before sending</div><div style="font-size:11px;color:#9ca3af;margin-top:2px;max-width:360px;">Calls Redacto in real time before each send; if off, this account's own consent cache (above) is used.</div></div>
-                            <label class="ea-toggle"><input type="checkbox" id="cmRedactoCheckApi" checked><span class="ea-tg-track"></span></label>
-                          </div>
-                          <div style="padding:9px 0;">
-                            <div style="font-size:13px;color:#334155;margin-bottom:6px;">Webhook URL <span style="color:#9ca3af;font-weight:400;">— add this in Redacto &gt; Integrations &gt; Webhooks to receive consent/withdrawal events</span></div>
-                            <div style="display:flex;gap:8px;">
-                              <input type="text" id="cmRedactoWebhook" readonly value="https://system-uf5p.onrender.com/api/redacto/webhook" style="flex:1;box-sizing:border-box;padding:8px 10px;border:1px solid #E2E8F0;border-radius:6px;font-size:12.5px;color:#6b7280;background:#f9fafb;">
-                              <button type="button" onclick="cmCopyRedactoWebhook(this)" style="background:none;border:1.5px solid #e5e7eb;border-radius:6px;padding:0 14px;font-size:12.5px;color:#374151;cursor:pointer;font-family:inherit;">Copy</button>
+                        </div>
+                        <div class="cm-card-bd">
+                          <div class="cm-fgrid">
+                            <div class="cm-field">
+                              <label class="cm-label" for="cmVendorAccountId">Account ID</label>
+                              <input type="text" id="cmVendorAccountId" class="cm-input-text" placeholder="e.g. acct_8f3a2c1d" oninput="cmOnVendorConfigFieldChange()">
+                              <div class="cm-help">You would get this from your vendor&rsquo;s portal.</div>
+                            </div>
+                            <div class="cm-field">
+                              <label class="cm-label" for="cmVendorApiKey">API Key</label>
+                              <input type="password" id="cmVendorApiKey" class="cm-input-text" placeholder="Paste the API key issued by your vendor" oninput="cmOnVendorConfigFieldChange()">
+                              <div class="cm-help">You would get this from your vendor&rsquo;s portal.</div>
                             </div>
                           </div>
                         </div>
                       </div>
 
-                      <div style="max-width:560px;display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
-                        <button onclick="cmCancelForm()" style="background:none;border:1.5px solid #e5e7eb;border-radius:7px;padding:8px 18px;font-size:13px;color:#374151;cursor:pointer;font-family:inherit;">Cancel</button>
-                        <button onclick="cmSaveConfig()" style="background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;border:none;border-radius:7px;padding:8px 20px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Save</button>
+                      <div class="cm-card" style="margin-top:16px;">
+                        <div class="cm-card-hd">
+                          <div class="cm-card-ico">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
+                          </div>
+                          <div class="cm-card-hd-txt">
+                            <div class="cm-card-title">Notice Settings</div>
+                            <div class="cm-card-sub">Map each consent notice to the lead origin source it is served on, and tell the system which JSON keys carry that notice&rsquo;s consent details.</div>
+                          </div>
+                        </div>
+                        <div class="cm-card-bd">
+                          <div id="cmNoticeList"></div>
+                          <button type="button" class="cm-add-btn" onclick="cmAddNotice()">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            Add Notice
+                          </button>
+                        </div>
+                      </div>
+                     </div><!-- /cmTab-vendor -->
+
+                     <div class="cm-tabpanel" id="cmTab-fields">
+
+                      <div class="cf-subtabbar">
+                        <button type="button" class="cf-subtab active" data-subtab="dynamic" onclick="cmSwitchFieldsSubtab('dynamic')">Dynamic</button>
+                        <button type="button" class="cf-subtab" data-subtab="logic" onclick="cmSwitchFieldsSubtab('logic')">Logic</button>
+                      </div>
+
+                      <div class="cf-subtabpanel active" id="cfSubtab-dynamic">
+                       <div class="cm-card">
+                        <div class="cm-card-hd">
+                          <div class="cm-card-ico">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                          </div>
+                          <div class="cm-card-hd-txt">
+                            <div class="cm-card-title">Consent Fields</div>
+                            <div class="cm-card-sub">Define the consent data points your notices capture once, then reuse each field across every notice&rsquo;s JSON Key Mapping.</div>
+                          </div>
+                        </div>
+                        <div class="cm-card-bd">
+                          <div class="cf-search">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                            <input type="text" id="cfSearchInput" placeholder="Search by field name&hellip;" oninput="cmFilterFields(this.value)">
+                            <button type="button" id="cfSearchClear" class="cf-search-clear" style="display:none;" onclick="cmClearFieldSearch()" title="Clear search">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                            </button>
+                          </div>
+                          <div id="cmFieldList"></div>
+                          <button type="button" class="cm-add-btn" onclick="cmOpenFieldDrawer()">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            New Field
+                          </button>
+                        </div>
+                       </div>
+                      </div><!-- /cfSubtab-dynamic -->
+
+                      <div class="cf-subtabpanel" id="cfSubtab-logic">
+                       <div class="cm-card">
+                        <div class="cm-card-hd">
+                          <div class="cm-card-ico">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.2 7.3 15.8 10.9"/><path d="M8.2 16.7 15.8 13.1"/></svg>
+                          </div>
+                          <div class="cm-card-hd-txt">
+                            <div class="cm-card-title">Processing Logic</div>
+                            <div class="cm-card-sub">Define conditions on a field&rsquo;s value under which processing is <b>not</b> functional &mdash; e.g. block processing while Consent Status equals Withdrawn.</div>
+                          </div>
+                        </div>
+                        <div class="cm-card-bd">
+                          <div id="clRuleList"></div>
+                          <button type="button" class="cm-add-btn" onclick="cmOpenLogicDrawer()">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            New Rule
+                          </button>
+                        </div>
+                       </div>
+                      </div><!-- /cfSubtab-logic -->
+
+                     </div><!-- /cmTab-fields -->
+
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Shared Lead Origin Source multi-select panel (Notice Settings) -->
+                <div id="cmOriginDD" class="cm-msel-panel" style="display:none;"></div>
+
+                <!-- Consent Fields — Create / Edit Field drawer -->
+                <div id="cfOverlay" class="cf-overlay" onclick="cmCloseFieldDrawer()"></div>
+                <div id="cfDrawer" class="cf-drawer">
+                  <div class="cf-drawer-hd">
+                    <div class="cf-drawer-title" id="cfDrawerTitle">Create Field</div>
+                    <button type="button" class="cf-drawer-close" onclick="cmCloseFieldDrawer()">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                  <div class="cf-drawer-body">
+                    <div id="cfErr" class="cf-err" style="display:none;"></div>
+
+                    <div class="cm-field" style="margin-bottom:18px;">
+                      <label class="cm-label">Field Title <span class="cf-req">*</span></label>
+                      <input type="text" id="cfTitle" class="cm-input-text" placeholder="e.g. Consent Status" oninput="cmOnFieldTitleInput()">
+                      <div class="cm-help">Field Key: <span id="cfKeyPreview" class="cf-key">&mdash;</span></div>
+                    </div>
+
+                    <div class="cm-field" style="margin-bottom:18px;">
+                      <label class="cm-label">Field Type <span class="cf-req">*</span></label>
+                      <select id="cfType" class="cm-select" onchange="cmOnFieldTypeChange()">
+                        <option value="Text">Text Box</option>
+                        <option value="Dropdown">Dropdown</option>
+                        <option value="Date">Date</option>
+                        <option value="Checkbox">Checkbox</option>
+                      </select>
+                    </div>
+
+                    <div class="cm-field" id="cfValidationWrap" style="display:none;margin-bottom:18px;">
+                      <label class="cm-label">Data Validation <span class="cf-req">*</span></label>
+                      <div class="cf-dv-grid" id="cfValidationGrid"></div>
+                    </div>
+
+                    <div class="cm-field" id="cfOptionsWrap" style="display:none;margin-bottom:18px;">
+                      <label class="cm-label">Options <span class="cf-req">*</span></label>
+                      <div id="cfOptionRows" class="cm-map-rows"></div>
+                      <button type="button" class="cm-map-add" style="margin-top:10px;" onclick="cmAddFieldOption()">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Add Option
+                      </button>
+                    </div>
+
+                    <div class="cm-field" id="cfDefaultCheckedWrap" style="display:none;margin-bottom:18px;">
+                      <div class="cf-inline-switch">
+                        <span class="cm-label" style="margin:0;">Checked by default</span>
+                        <label class="ea-toggle"><input type="checkbox" id="cfDefaultChecked"><span class="ea-tg-track"></span></label>
                       </div>
                     </div>
+
+                    <div class="cm-field">
+                      <div class="cf-inline-switch">
+                        <span class="cm-label" style="margin:0;">Field contains sensitive data?</span>
+                        <label class="ea-toggle"><input type="checkbox" id="cfSensitive"><span class="ea-tg-track"></span></label>
+                      </div>
+                      <div class="cm-help">DPDP Act 2023 &mdash; flag any field that itself carries personal or sensitive data.</div>
+                    </div>
+                  </div>
+                  <div class="cf-drawer-ft">
+                    <button type="button" class="cf-btn-ghost" onclick="cmCloseFieldDrawer()">Cancel</button>
+                    <button type="button" class="cf-btn-primary" onclick="cmSubmitField()">Submit</button>
+                  </div>
+                </div>
+
+                <!-- Processing Logic — Create / Edit Rule drawer -->
+                <div id="clOverlay" class="cf-overlay" onclick="cmCloseLogicDrawer()"></div>
+                <div id="clDrawer" class="cf-drawer">
+                  <div class="cf-drawer-hd">
+                    <div class="cf-drawer-title" id="clDrawerTitle">Create Rule</div>
+                    <button type="button" class="cf-drawer-close" onclick="cmCloseLogicDrawer()">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                  <div class="cf-drawer-body">
+                    <div id="clErr" class="cf-err" style="display:none;"></div>
+
+                    <div class="cl-cond-row">
+                      <span class="cl-cond-tag">IF</span>
+                      <div class="cm-field" style="flex:1 1 220px;">
+                        <label class="cm-label">Field <span class="cf-req">*</span></label>
+                        <select id="clField" class="cm-select" onchange="cmOnLogicFieldChange()"></select>
+                      </div>
+                      <div class="cm-field" style="flex:1 1 160px;">
+                        <label class="cm-label">Operator <span class="cf-req">*</span></label>
+                        <select id="clOperator" class="cm-select" onchange="cmOnLogicOperatorChange()">
+                          <option value="equals">Equals</option>
+                          <option value="not_equals">Not equals</option>
+                          <option value="is_empty">Is empty</option>
+                          <option value="is_not_empty">Is not empty</option>
+                        </select>
+                      </div>
+                      <div class="cm-field" id="clValueWrap" style="flex:1 1 220px;">
+                        <label class="cm-label">Value <span class="cf-req">*</span></label>
+                        <select id="clValueSelect" class="cm-select" style="display:none;"></select>
+                        <input type="text" id="clValueText" class="cm-input-text" placeholder="Value to match">
+                      </div>
+                    </div>
+
+                    <div class="cl-outcome">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b42318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                      <div><b>THEN</b> processing will not be functional for any record matching this condition &mdash; it is held back from every notice&rsquo;s send until the condition no longer matches.</div>
+                    </div>
+
+                    <div class="cf-inline-switch" style="margin-top:4px;">
+                      <span class="cm-label" style="margin:0;">Rule active</span>
+                      <label class="ea-toggle"><input type="checkbox" id="clActive" checked><span class="ea-tg-track"></span></label>
+                    </div>
+                  </div>
+                  <div class="cf-drawer-ft">
+                    <button type="button" class="cf-btn-ghost" onclick="cmCloseLogicDrawer()">Cancel</button>
+                    <button type="button" class="cf-btn-primary" onclick="cmSubmitLogicRule()">Submit</button>
+                  </div>
+                </div>
+
+                <!-- Notice Settings — Map Extracted Keys drawer (upload a sample JSON,
+                     extract its keys, map each one to a Consent Field) -->
+                <div id="ukOverlay" class="cf-overlay" onclick="cmCloseMapKeysDrawer()"></div>
+                <div id="ukDrawer" class="cf-drawer">
+                  <div class="cf-drawer-hd">
+                    <div>
+                      <div class="cf-drawer-title">Map Extracted Keys</div>
+                      <div class="uk-subtitle" id="ukSubtitle"></div>
+                    </div>
+                    <button type="button" class="cf-drawer-close" onclick="cmCloseMapKeysDrawer()">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                  <div class="cf-drawer-body">
+                    <div id="ukErr" class="cf-err" style="display:none;"></div>
+                    <div class="uk-hd-row">
+                      <span>JSON Key</span><span>Map to Consent Field</span>
+                    </div>
+                    <div id="ukRows"></div>
+                  </div>
+                  <div class="cf-drawer-ft">
+                    <button type="button" class="cf-btn-ghost" onclick="cmCloseMapKeysDrawer()">Cancel</button>
+                    <button type="button" class="cf-btn-primary" onclick="cmApplyExtractedMapping()">Apply Mapping</button>
                   </div>
                 </div>
 

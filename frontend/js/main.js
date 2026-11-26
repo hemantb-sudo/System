@@ -58,12 +58,855 @@
             if (instSel) instSel.style.display = 'none';
             if (window.anInit) window.anInit();
         }
+        // Consent Management opens as a full-page takeover, the same way Limited View
+        // does: the Settings header, category nav and recent bar are hidden, and the
+        // page provides its own "Back to Account Setup" link to restore them.
+        function cmEnterFullPage() {
+            var hdr = document.getElementById('stgHdr');
+            if (hdr) hdr.style.display = 'none';
+            var nav = document.querySelector('.stg-detail-nav');
+            if (nav) nav.style.display = 'none';
+            var bar = document.getElementById('stgRecentBar');
+            if (bar) bar.style.display = 'none';
+        }
+        function cmExitFullPage() {
+            var hdr = document.getElementById('stgHdr');
+            if (hdr) hdr.style.display = '';
+            var nav = document.querySelector('.stg-detail-nav');
+            if (nav) nav.style.display = '';
+            var title = document.getElementById('stgTitle');
+            if (title) title.textContent = 'Settings';
+            var bar = document.getElementById('stgRecentBar');
+            if (bar) bar.style.display = '';
+        }
+        function cmBackToParent() {
+            cmExitFullPage();
+            openSection('sec-accsettings-extra', 'acc-accsettings');
+        }
         function openConsentManagement() {
             _showPanel('consent-management-view', 'Consent Management', 'acc-accsettings');
             var instSel = document.querySelector('.institute-selector');
             if (instSel) instSel.style.display = 'none';
-            if (window.cmInit) window.cmInit();
+            if (window.trackVisit) trackVisit('Consent Management', function(){ openConsentManagement(); });
+            cmEnterFullPage();
+            cmInit();
         }
+
+        // ── Consent Management (DPDP Act 2023) ───────────────────────────────────
+        // Page body is intentionally empty — being rebuilt section by section.
+        var CM_KEY = 'sec-accsettings-extra::consent_management';
+        // Lead origin sources, grouped: a given account can have several widgets
+        // embedded across pages, and several registration pages — one shared/common
+        // page plus one per application form. Placeholder instance names below —
+        // swap in the real widget/form list once it's available.
+        var CM_ORIGIN_GROUPS = [
+            { group: 'Widget', options: ['Admission Enquiry Widget', 'Course Page Widget', 'Scholarship Widget'] },
+            { group: 'Registration Page', options: ['Common Registration Page', 'Registration Page — Form A', 'Registration Page — Form B'] }
+        ];
+        var cmOriginDDFor = -1; // index of the notice whose origin picker is open, or -1
+        function cmGetSaved() { return STG_SETTINGS_CACHE[CM_KEY] || {}; }
+        function cmEsc(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        function cmSetVal(id, v) { var el = document.getElementById(id); if (el) el.value = v; }
+        function cmSetChecked(id, v) { var el = document.getElementById(id); if (el) el.checked = !!v; }
+        function cmVal(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+
+        var cmNotices = [];
+        var cmFields = [];
+
+        function cmInit() {
+            var saved = cmGetSaved();
+            var sel = document.getElementById('cmVendor');
+            if (sel) sel.value = saved.vendor || '';
+
+            // One generic config shared by every vendor. Earlier versions kept a
+            // separate object per vendor (idify/redacto/concur) — fold whichever one
+            // matches the previously selected vendor into the generic bucket so any
+            // values already entered aren't lost.
+            var vendorConfig = saved.vendorConfig;
+            if (!vendorConfig) {
+                var legacy = saved[(saved.vendor || '').toLowerCase()];
+                vendorConfig = legacy ? { accountId: legacy.accountId || legacy.workspaceId || '', apiKey: legacy.apiKey || '' } : {};
+            }
+            cmSetVal('cmVendorAccountId', vendorConfig.accountId || '');
+            cmSetVal('cmVendorApiKey', vendorConfig.apiKey || '');
+
+            cmFields = (saved.fields && saved.fields.length) ? saved.fields.slice() : [];
+            cmLogicRules = (saved.logicRules && saved.logicRules.length) ? saved.logicRules.slice() : [];
+
+            cmOriginDDFor = -1;
+            cmNotices = (saved.notices && saved.notices.length) ? saved.notices.map(function (n) {
+                // Migrate the earlier single-select `origin` string into the `origins` array.
+                var origins = n.origins ? n.origins.slice() : (n.origin ? [n.origin] : []);
+                var mappings = (n.mappings && n.mappings.length) ? n.mappings.slice() : [{ fieldKey: '', jsonKey: '' }];
+                return { noticeId: n.noticeId || '', origins: origins, mappings: mappings };
+            }) : [];
+
+            cmMigrateLegacyMappingFields();
+            cmRenderFieldsList();
+            cmRenderLogicRules();
+            cmRenderNotices();
+        }
+        // Mapping rows used to carry a freeform `field` label with no connection to a
+        // real field definition. On first load under the new model, turn each of
+        // those into a real Consent Field (reusing one if the title already matches)
+        // so nothing a user typed earlier is silently lost.
+        function cmMigrateLegacyMappingFields() {
+            var changedFields = false, changedNotices = false;
+            cmNotices.forEach(function (n) {
+                n.mappings.forEach(function (m) {
+                    if (m.fieldKey || !m.field) return;
+                    var existing = cmFields.filter(function (f) { return f.title.toLowerCase() === m.field.toLowerCase(); })[0];
+                    if (!existing) {
+                        existing = { id: cmUid(), title: m.field, key: cmUniqueFieldKey(cmSlugify(m.field)), type: 'Text', validation: 'Alphabet', options: [], defaultChecked: false, sensitive: false };
+                        cmFields.push(existing);
+                        changedFields = true;
+                    }
+                    m.fieldKey = existing.key;
+                    changedNotices = true;
+                });
+            });
+            if (changedFields) cmPersistFields();
+            if (changedNotices) cmPersistNotices();
+        }
+        function cmOnVendorChange() {
+            var saved = cmGetSaved();
+            saved.vendor = document.getElementById('cmVendor').value;
+            saved.regulation = 'DPDP Act 2023';
+            stgSaveSetting(CM_KEY, saved);
+        }
+        // Section tabs — Vendor Setup / Consent Fields / Notice Settings — same
+        // plain underline pattern as Opportunity Manager's Lists / Fields / Tabs.
+        function cmSwitchTab(tab) {
+            document.querySelectorAll('.cm-tab').forEach(function (b) {
+                b.classList.toggle('active', b.getAttribute('data-tab') === tab);
+            });
+            document.querySelectorAll('.cm-tabpanel').forEach(function (p) {
+                p.classList.toggle('active', p.id === 'cmTab-' + tab);
+            });
+        }
+        // One generic configuration card, shown by default regardless of which
+        // vendor is selected — no longer swapped per vendor.
+        function cmOnVendorConfigFieldChange() {
+            var saved = cmGetSaved();
+            saved.vendorConfig = {
+                accountId: cmVal('cmVendorAccountId').trim(),
+                apiKey: cmVal('cmVendorApiKey').trim()
+            };
+            stgSaveSetting(CM_KEY, saved);
+        }
+
+        // ── Consent Fields — master list, reused across every notice's JSON Key
+        // Mapping. A field is defined once (title, type, and for DPDP purposes
+        // whether it itself carries sensitive personal data) and selected by
+        // reference wherever a notice needs to map it to a JSON key.
+        var CM_FIELD_TYPES = {
+            Text: { label: 'Text Box', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>' },
+            Dropdown: { label: 'Dropdown', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/></svg>' },
+            Date: { label: 'Date', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>' },
+            Checkbox: { label: 'Checkbox', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' }
+        };
+        var CM_VALIDATIONS = ['Alphabet', 'Numeric', 'Alphanumeric', 'Any Language'];
+        var cfEditId = null;      // id of the field being edited, or null when creating
+        var cfOptions = [];       // working Dropdown-option list while the drawer is open
+        var cfValidation = 'Alphabet';
+
+        function cmUid() { return 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+        function cmSlugify(title) {
+            var s = String(title || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+            return 'cf_' + (s || 'field');
+        }
+        function cmUniqueFieldKey(base, excludeId) {
+            var key = base, n = 2;
+            while (cmFields.some(function (f) { return f.key === key && f.id !== excludeId; })) { key = base + '_' + n; n++; }
+            return key;
+        }
+        function cmPersistFields() {
+            var saved = cmGetSaved();
+            saved.fields = cmFields;
+            stgSaveSetting(CM_KEY, saved);
+        }
+
+        var cfSearchTerm = '';
+        function cmFilterFields(value) {
+            cfSearchTerm = (value || '').trim();
+            var clear = document.getElementById('cfSearchClear');
+            if (clear) clear.style.display = cfSearchTerm ? 'flex' : 'none';
+            cmRenderFieldsList();
+        }
+        function cmClearFieldSearch() {
+            cfSearchTerm = '';
+            var input = document.getElementById('cfSearchInput');
+            if (input) input.value = '';
+            document.getElementById('cfSearchClear').style.display = 'none';
+            cmRenderFieldsList();
+        }
+        function cmRenderFieldsList() {
+            var el = document.getElementById('cmFieldList');
+            if (!el) return;
+            var body = el.closest('.cm-card-bd');
+            var searchBox = document.querySelector('.cf-search');
+            if (searchBox) searchBox.style.display = cmFields.length ? '' : 'none';
+
+            if (!cmFields.length) {
+                el.innerHTML = '<div class="cf-empty">No consent fields defined yet. Create one to start mapping notices.</div>';
+                if (body) body.classList.add('cf-empty-state');
+                return;
+            }
+
+            var term = cfSearchTerm.toLowerCase();
+            var visible = term ? cmFields.filter(function (f) { return f.title.toLowerCase().indexOf(term) !== -1; }) : cmFields;
+
+            if (!visible.length) {
+                el.innerHTML = '<div class="cf-empty">No fields match &ldquo;' + cmEsc(cfSearchTerm) + '&rdquo;.</div>';
+                if (body) body.classList.add('cf-empty-state');
+                return;
+            }
+            if (body) body.classList.remove('cf-empty-state');
+            var rows = visible.map(function (f) {
+                var t = CM_FIELD_TYPES[f.type] || CM_FIELD_TYPES.Text;
+                return '<tr>' +
+                    '<td><div class="cf-fname">' + cmEsc(f.title) + '</div><div class="cf-fkey">' + cmEsc(f.key) + '</div></td>' +
+                    '<td><span class="cf-ftype"><span class="cf-ftype-ico">' + t.icon + '</span>' + cmEsc(t.label) + '</span></td>' +
+                    '<td>' + (f.sensitive ? '<span class="cf-sens-yes">&#9888; Sensitive</span>' : '<span class="cf-sens-no">&mdash;</span>') + '</td>' +
+                    '<td><div class="cf-row-actions">' +
+                        '<button type="button" class="cf-row-btn" title="Edit field" onclick="cmOpenFieldDrawer(\'' + f.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
+                        '<button type="button" class="cf-row-btn danger" title="Delete field" onclick="cmDeleteField(\'' + f.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
+                    '</div></td>' +
+                '</tr>';
+            }).join('');
+            el.innerHTML = '<div class="cf-table-wrap"><table class="cf-table"><thead><tr>' +
+                '<th>Field</th><th>Type</th><th>Sensitive Data</th><th>Action</th>' +
+                '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+        }
+
+        function cmOpenFieldDrawer(id) {
+            cfEditId = id || null;
+            var f = cfEditId ? cmFields.filter(function (x) { return x.id === cfEditId; })[0] : null;
+            document.getElementById('cfDrawerTitle').textContent = f ? 'Edit Field' : 'Create Field';
+            document.getElementById('cfErr').style.display = 'none';
+            document.getElementById('cfTitle').value = f ? f.title : '';
+            document.getElementById('cfType').value = f ? f.type : 'Text';
+            document.getElementById('cfSensitive').checked = !!(f && f.sensitive);
+            document.getElementById('cfDefaultChecked').checked = !!(f && f.defaultChecked);
+            cfValidation = (f && f.validation) || 'Alphabet';
+            cfOptions = (f && f.options && f.options.length) ? f.options.slice() : [''];
+            cmUpdateFieldKeyPreview();
+            cmRenderValidationGrid();
+            cmRenderFieldOptionRows();
+            cmSyncFieldTypeSections();
+            document.getElementById('cfOverlay').classList.add('open');
+            document.getElementById('cfDrawer').classList.add('open');
+        }
+        function cmCloseFieldDrawer() {
+            document.getElementById('cfOverlay').classList.remove('open');
+            document.getElementById('cfDrawer').classList.remove('open');
+        }
+        function cmOnFieldTitleInput() { cmUpdateFieldKeyPreview(); }
+        function cmUpdateFieldKeyPreview() {
+            var title = document.getElementById('cfTitle').value;
+            var f = cfEditId ? cmFields.filter(function (x) { return x.id === cfEditId; })[0] : null;
+            // The key is permanent once a field exists (notices already reference it);
+            // only a brand-new field's key preview follows what's being typed.
+            var key = f ? f.key : (title.trim() ? cmUniqueFieldKey(cmSlugify(title)) : '—');
+            document.getElementById('cfKeyPreview').textContent = key;
+        }
+        function cmOnFieldTypeChange() { cmSyncFieldTypeSections(); }
+        function cmSyncFieldTypeSections() {
+            var type = document.getElementById('cfType').value;
+            document.getElementById('cfValidationWrap').style.display = (type === 'Text') ? '' : 'none';
+            document.getElementById('cfOptionsWrap').style.display = (type === 'Dropdown') ? '' : 'none';
+            document.getElementById('cfDefaultCheckedWrap').style.display = (type === 'Checkbox') ? '' : 'none';
+        }
+        function cmRenderValidationGrid() {
+            var el = document.getElementById('cfValidationGrid');
+            el.innerHTML = CM_VALIDATIONS.map(function (v) {
+                var big = v === 'Numeric' ? '123' : v === 'Alphanumeric' ? 'ABC123' : v === 'Any Language' ? '&#x1f310;' : 'ABC';
+                return '<div class="cf-dv-card' + (cfValidation === v ? ' selected' : '') + '" onclick="cmSelectValidation(\'' + v + '\')">' +
+                    '<span class="cf-dv-big">' + big + '</span>' + cmEsc(v) +
+                '</div>';
+            }).join('');
+        }
+        function cmSelectValidation(v) { cfValidation = v; cmRenderValidationGrid(); }
+        function cmRenderFieldOptionRows() {
+            var el = document.getElementById('cfOptionRows');
+            el.innerHTML = cfOptions.map(function (opt, idx) {
+                return '<div class="cf-opt-row">' +
+                    '<input type="text" class="cm-input-text" placeholder="Option value" value="' + cmEsc(opt) + '" oninput="cmFieldOptionInput(' + idx + ',this.value)">' +
+                    '<button type="button" class="cm-map-del" title="Remove option" onclick="cmRemoveFieldOption(' + idx + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+                '</div>';
+            }).join('');
+        }
+        function cmFieldOptionInput(idx, value) { cfOptions[idx] = value; }
+        function cmAddFieldOption() { cfOptions.push(''); cmRenderFieldOptionRows(); }
+        function cmRemoveFieldOption(idx) {
+            cfOptions.splice(idx, 1);
+            if (!cfOptions.length) cfOptions = [''];
+            cmRenderFieldOptionRows();
+        }
+        function cmFieldErr(msg) {
+            var el = document.getElementById('cfErr');
+            el.textContent = msg;
+            el.style.display = 'flex';
+        }
+        function cmSubmitField() {
+            var title = document.getElementById('cfTitle').value.trim();
+            var type = document.getElementById('cfType').value;
+            if (!title) { cmFieldErr('Field Title is required.'); return; }
+            var cleanOptions = cfOptions.map(function (o) { return o.trim(); }).filter(Boolean);
+            if (type === 'Dropdown' && !cleanOptions.length) { cmFieldErr('Add at least one option for a Dropdown field.'); return; }
+
+            var existing = cfEditId ? cmFields.filter(function (x) { return x.id === cfEditId; })[0] : null;
+            var key = existing ? existing.key : cmUniqueFieldKey(cmSlugify(title));
+            var field = {
+                id: existing ? existing.id : cmUid(),
+                title: title,
+                key: key,
+                type: type,
+                validation: type === 'Text' ? cfValidation : null,
+                options: type === 'Dropdown' ? cleanOptions : [],
+                defaultChecked: type === 'Checkbox' ? document.getElementById('cfDefaultChecked').checked : false,
+                sensitive: document.getElementById('cfSensitive').checked
+            };
+            if (existing) {
+                cmFields[cmFields.indexOf(existing)] = field;
+            } else {
+                cmFields.push(field);
+            }
+            cmPersistFields();
+            cmRenderFieldsList();
+            cmRenderNotices(); // every mapping row's field select must reflect the new/changed field
+            cmRenderLogicRules(); // a renamed field's condition text must reflect the new title
+            cmCloseFieldDrawer();
+        }
+        function cmDeleteField(id) {
+            var f = cmFields.filter(function (x) { return x.id === id; })[0];
+            if (!f) return;
+            var usedByRule = cmLogicRules.some(function (r) { return r.fieldKey === f.key; });
+            var msg = 'Delete "' + f.title + '"? Any notice mapping it to a JSON key will show it as a deleted field.' +
+                (usedByRule ? ' At least one Processing Logic rule also uses this field and will show it as deleted.' : '');
+            if (!window.confirm(msg)) return;
+            cmFields = cmFields.filter(function (x) { return x.id !== id; });
+            cmPersistFields();
+            cmRenderFieldsList();
+            cmRenderNotices();
+            cmRenderLogicRules();
+        }
+
+        // ── Dynamic / Logic sub-tabs (within Consent Fields) ────────────────────────
+        function cmSwitchFieldsSubtab(tab) {
+            document.querySelectorAll('.cf-subtab').forEach(function (b) {
+                b.classList.toggle('active', b.getAttribute('data-subtab') === tab);
+            });
+            document.querySelectorAll('.cf-subtabpanel').forEach(function (p) {
+                p.classList.toggle('active', p.id === 'cfSubtab-' + tab);
+            });
+        }
+
+        // ── Processing Logic — conditional rules that mark processing as not
+        // functional while a field's value matches a condition (e.g. hold back every
+        // send while Consent Status equals Withdrawn). Each rule is independent and
+        // can be switched off without deleting it.
+        var CL_OPERATORS = { equals: 'equals', not_equals: 'does not equal', is_empty: 'is empty', is_not_empty: 'is not empty' };
+        var cmLogicRules = [];
+        var clEditId = null;
+
+        function cmPersistLogicRules() {
+            var saved = cmGetSaved();
+            saved.logicRules = cmLogicRules;
+            stgSaveSetting(CM_KEY, saved);
+        }
+        function cmLogicConditionHtml(rule) {
+            var f = cmFields.filter(function (x) { return x.key === rule.fieldKey; })[0];
+            var fieldLabel = f ? f.title : '(deleted field)';
+            var opLabel = CL_OPERATORS[rule.operator] || rule.operator;
+            var needsValue = rule.operator === 'equals' || rule.operator === 'not_equals';
+            return '<span class="cl-cond-text">If <b>' + cmEsc(fieldLabel) + '</b> ' + cmEsc(opLabel) +
+                (needsValue ? ' <b>' + cmEsc(rule.value) + '</b>' : '') + '</span>';
+        }
+        function cmRenderLogicRules() {
+            var el = document.getElementById('clRuleList');
+            if (!el) return;
+            var body = el.closest('.cm-card-bd');
+            if (!cmLogicRules.length) {
+                el.innerHTML = '<div class="cf-empty">No logic rules defined yet. Add one to block processing when a field meets a condition.</div>';
+                if (body) body.classList.add('cf-empty-state');
+                return;
+            }
+            if (body) body.classList.remove('cf-empty-state');
+            var rows = cmLogicRules.map(function (r) {
+                return '<tr>' +
+                    '<td>' + cmLogicConditionHtml(r) + '</td>' +
+                    '<td><span class="cl-outcome-pill' + (r.active ? '' : ' is-inactive') + '">&#8856; Processing blocked</span></td>' +
+                    '<td><label class="ea-toggle"><input type="checkbox"' + (r.active ? ' checked' : '') + ' onchange="cmToggleLogicRule(\'' + r.id + '\',this.checked)"><span class="ea-tg-track"></span></label></td>' +
+                    '<td><div class="cf-row-actions">' +
+                        '<button type="button" class="cf-row-btn" title="Edit rule" onclick="cmOpenLogicDrawer(\'' + r.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
+                        '<button type="button" class="cf-row-btn danger" title="Delete rule" onclick="cmDeleteLogicRule(\'' + r.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
+                    '</div></td>' +
+                '</tr>';
+            }).join('');
+            el.innerHTML = '<div class="cf-table-wrap"><table class="cf-table"><thead><tr>' +
+                '<th>Condition</th><th>Outcome</th><th>Active</th><th>Action</th>' +
+                '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+        }
+        function cmToggleLogicRule(id, active) {
+            var r = cmLogicRules.filter(function (x) { return x.id === id; })[0];
+            if (!r) return;
+            r.active = active;
+            cmPersistLogicRules();
+            cmRenderLogicRules();
+        }
+        function cmDeleteLogicRule(id) {
+            var r = cmLogicRules.filter(function (x) { return x.id === id; })[0];
+            if (!r || !window.confirm('Delete this rule?')) return;
+            cmLogicRules = cmLogicRules.filter(function (x) { return x.id !== id; });
+            cmPersistLogicRules();
+            cmRenderLogicRules();
+        }
+
+        function cmOpenLogicDrawer(id) {
+            clEditId = id || null;
+            var r = clEditId ? cmLogicRules.filter(function (x) { return x.id === clEditId; })[0] : null;
+            document.getElementById('clDrawerTitle').textContent = r ? 'Edit Rule' : 'Create Rule';
+            document.getElementById('clErr').style.display = 'none';
+
+            var fieldSel = document.getElementById('clField');
+            fieldSel.innerHTML = '<option value="">Select a field&hellip;</option>' + cmFields.map(function (f) {
+                return '<option value="' + cmEsc(f.key) + '">' + cmEsc(f.title) + '</option>';
+            }).join('');
+            fieldSel.value = r ? r.fieldKey : '';
+
+            document.getElementById('clOperator').value = r ? r.operator : 'equals';
+            cmSetChecked('clActive', r ? r.active : true);
+
+            cmRenderLogicValueInput();
+            if (r) {
+                var valSel = document.getElementById('clValueSelect');
+                if (valSel.style.display !== 'none') valSel.value = r.value || '';
+                else document.getElementById('clValueText').value = r.value || '';
+            }
+            cmOnLogicOperatorChange();
+
+            document.getElementById('clOverlay').classList.add('open');
+            document.getElementById('clDrawer').classList.add('open');
+        }
+        function cmCloseLogicDrawer() {
+            document.getElementById('clOverlay').classList.remove('open');
+            document.getElementById('clDrawer').classList.remove('open');
+        }
+        function cmOnLogicFieldChange() { cmRenderLogicValueInput(); }
+        // A Dropdown-type field gets a select of its own options as the condition
+        // value; any other field type gets a free-text value.
+        function cmRenderLogicValueInput() {
+            var fieldKey = cmVal('clField');
+            var f = cmFields.filter(function (x) { return x.key === fieldKey; })[0];
+            var valSel = document.getElementById('clValueSelect');
+            var valText = document.getElementById('clValueText');
+            if (f && f.type === 'Dropdown' && f.options && f.options.length) {
+                valSel.innerHTML = f.options.map(function (o) { return '<option value="' + cmEsc(o) + '">' + cmEsc(o) + '</option>'; }).join('');
+                valSel.style.display = '';
+                valText.style.display = 'none';
+            } else {
+                valSel.style.display = 'none';
+                valText.style.display = '';
+            }
+        }
+        function cmOnLogicOperatorChange() {
+            var op = cmVal('clOperator');
+            var wrap = document.getElementById('clValueWrap');
+            wrap.style.display = (op === 'is_empty' || op === 'is_not_empty') ? 'none' : '';
+        }
+        function cmLogicErr(msg) {
+            var el = document.getElementById('clErr');
+            el.textContent = msg;
+            el.style.display = 'flex';
+        }
+        function cmSubmitLogicRule() {
+            var fieldKey = cmVal('clField');
+            var operator = cmVal('clOperator');
+            if (!fieldKey) { cmLogicErr('Select a field for the condition.'); return; }
+            var needsValue = operator === 'equals' || operator === 'not_equals';
+            var valSel = document.getElementById('clValueSelect');
+            var value = (valSel.style.display !== 'none') ? valSel.value : cmVal('clValueText').trim();
+            if (needsValue && !value) { cmLogicErr('Enter a value to match.'); return; }
+
+            var rule = {
+                id: clEditId || cmUid(),
+                fieldKey: fieldKey,
+                operator: operator,
+                value: needsValue ? value : '',
+                active: document.getElementById('clActive').checked
+            };
+            if (clEditId) {
+                var idx = cmLogicRules.findIndex(function (x) { return x.id === clEditId; });
+                if (idx !== -1) cmLogicRules[idx] = rule;
+            } else {
+                cmLogicRules.push(rule);
+            }
+            cmPersistLogicRules();
+            cmRenderLogicRules();
+            cmCloseLogicDrawer();
+        }
+
+        // ── Notice Settings ───────────────────────────────────────────────────────
+        // Each notice maps to one lead origin source, and carries its own JSON key
+        // mapping — the same consent field can live under a different key depending
+        // on which notice (and therefore which source payload) it was captured from.
+        function cmPersistNotices() {
+            var saved = cmGetSaved();
+            saved.notices = cmNotices;
+            stgSaveSetting(CM_KEY, saved);
+        }
+        // Returns the index of the OTHER notice (if any) that already has this origin
+        // selected — the same origin instance (one widget, one registration page) can
+        // only ever belong to a single notice at a time.
+        function cmOriginOwner(value, excludeIndex) {
+            for (var k = 0; k < cmNotices.length; k++) {
+                if (k === excludeIndex) continue;
+                if (cmNotices[k].origins.indexOf(value) !== -1) return k;
+            }
+            return -1;
+        }
+        function cmOriginChipsHtml(i) {
+            var n = cmNotices[i];
+            if (!n.origins.length) return '<span class="cm-msel-placeholder">Select origin(s)</span>';
+            return n.origins.map(function (o) {
+                return '<span class="cm-msel-chip">' + cmEsc(o) +
+                    '<span class="cm-msel-chip-x" onclick="event.stopPropagation();cmRemoveOrigin(' + i + ',\'' + cmEsc(o) + '\')">&times;</span></span>';
+            }).join('');
+        }
+        function cmOriginConflictHtml(i) {
+            var n = cmNotices[i];
+            var conflicts = n.origins.filter(function (o) { return cmOriginOwner(o, i) !== -1; });
+            if (!conflicts.length) return '';
+            return '<div class="cm-msel-error">&#9888; ' + cmEsc(conflicts.join(', ')) + ' already mapped to another notice — remove it here or there to resolve.</div>';
+        }
+        function cmRenderNotices() {
+            var el = document.getElementById('cmNoticeList');
+            if (!el) return;
+            if (!cmNotices.length) {
+                el.innerHTML = '<div class="cm-notice-empty">No notices configured yet. Add one to map it to a lead origin source.</div>';
+                return;
+            }
+            el.innerHTML = cmNotices.map(function (n, i) {
+                var mapRows = n.mappings.map(function (m, j) {
+                    var matched = cmFields.filter(function (f) { return f.key === m.fieldKey; })[0];
+                    var fieldOpts = '<option value="">Select a field&hellip;</option>' + cmFields.map(function (f) {
+                        return '<option value="' + cmEsc(f.key) + '"' + (f.key === m.fieldKey ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
+                    }).join('');
+                    if (m.fieldKey && !matched) {
+                        fieldOpts += '<option value="' + cmEsc(m.fieldKey) + '" selected>(Deleted field: ' + cmEsc(m.field || m.fieldKey) + ')</option>';
+                    }
+                    return '<div class="cm-map-row">' +
+                        '<input type="text" class="cm-input-text" placeholder="JSON key, e.g. consent.status" value="' + cmEsc(m.jsonKey) + '" oninput="cmMapField(' + i + ',' + j + ',\'jsonKey\',this.value)">' +
+                        '<span class="cm-map-arrow">&rarr;</span>' +
+                        '<select class="cm-select cm-map-fsel" onchange="cmMapFieldSelect(' + i + ',' + j + ',this.value)">' + fieldOpts + '</select>' +
+                        '<button type="button" class="cm-map-del" title="Remove mapping" onclick="cmRemoveMapping(' + i + ',' + j + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+                    '</div>';
+                }).join('');
+                return '<div class="cm-notice-item">' +
+                    '<div class="cm-notice-row">' +
+                        '<div class="cm-field"><label class="cm-label">Notice ID</label>' +
+                            '<input type="text" class="cm-input-text" placeholder="e.g. NOTICE-001" value="' + cmEsc(n.noticeId) + '" oninput="cmNoticeField(' + i + ',\'noticeId\',this.value)"></div>' +
+                        '<div class="cm-field cm-field--origin"><label class="cm-label">Lead Origin Source</label>' +
+                            '<div class="cm-msel">' +
+                                '<button type="button" class="cm-msel-btn" data-i="' + i + '" onclick="cmOpenOriginDD(' + i + ',event)">' +
+                                    '<span class="cm-msel-content">' + cmOriginChipsHtml(i) + '</span>' +
+                                    '<svg class="cm-msel-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
+                                '</button>' +
+                            '</div>' +
+                            cmOriginConflictHtml(i) +
+                        '</div>' +
+                        '<div class="cm-notice-del-wrap"><label class="cm-label">&nbsp;</label>' +
+                            '<button type="button" class="cm-notice-del" title="Remove notice" onclick="cmRemoveNotice(' + i + ')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="cm-notice-map">' +
+                        '<div class="cm-map-hd"><span class="cm-map-title">JSON Key Mapping</span><span class="cm-help">Map each consent field this notice stores to the JSON key it is sent under.</span></div>' +
+                        '<div class="cm-map-rows">' + mapRows + '</div>' +
+                        '<div class="cm-map-footer-actions">' +
+                            '<button type="button" class="cm-map-add" onclick="cmAddMapping(' + i + ')">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                                'Add Key Mapping' +
+                            '</button>' +
+                            '<button type="button" class="cm-map-add" onclick="document.getElementById(\'cmUploadInput' + i + '\').click()">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
+                                'Upload Sample JSON' +
+                            '</button>' +
+                            '<input type="file" id="cmUploadInput' + i + '" accept="application/json,.json" style="display:none;" onchange="cmOnJsonFileSelected(' + i + ',this)">' +
+                        '</div>' +
+                        '<div class="cf-err" id="cmUploadErr' + i + '" style="display:none;"></div>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+            cmUpdateAllOriginOverflowHints();
+        }
+        // The right-edge fade only shows once a chip tray actually has more content
+        // than fits — never as a static decoration, and it tracks scroll position
+        // so it disappears once the user has scrolled to the last chip.
+        function cmUpdateOriginOverflowHint(el) {
+            var hasMore = el.scrollLeft < (el.scrollWidth - el.clientWidth - 1);
+            el.classList.toggle('cm-msel-content--overflow', hasMore);
+        }
+        function cmUpdateAllOriginOverflowHints() {
+            document.querySelectorAll('.cm-msel-content').forEach(cmUpdateOriginOverflowHint);
+        }
+        // 'scroll' doesn't bubble, but it does still pass through the capture phase,
+        // so one delegated listener here catches every chip tray's scrolling.
+        document.addEventListener('scroll', function (e) {
+            if (e.target && e.target.classList && e.target.classList.contains('cm-msel-content')) {
+                cmUpdateOriginOverflowHint(e.target);
+            }
+        }, true);
+        function cmAddNotice() {
+            cmCloseOriginDD();
+            cmNotices.push({ noticeId: '', origins: [], mappings: [{ fieldKey: '', jsonKey: '' }] });
+            cmPersistNotices();
+            cmRenderNotices();
+        }
+        function cmRemoveNotice(i) {
+            cmCloseOriginDD();
+            cmNotices.splice(i, 1);
+            cmPersistNotices();
+            cmRenderNotices();
+        }
+        function cmNoticeField(i, key, value) {
+            cmNotices[i][key] = value;
+            cmPersistNotices();
+        }
+
+        // Lead Origin Source picker — a shared, fixed-position panel (so it can
+        // never be clipped by a scrolling or overflow:hidden ancestor) listing every
+        // origin grouped by type. An origin already selected on another notice shows
+        // disabled with a pointer to which notice holds it — the one-origin-per-notice
+        // rule is enforced at the point of selection, not just checked afterwards.
+        function cmOpenOriginDD(i, ev) {
+            ev.stopPropagation();
+            var dd = document.getElementById('cmOriginDD');
+            if (!dd) return;
+            if (cmOriginDDFor === i && dd.style.display === 'block') { cmCloseOriginDD(); return; }
+            cmOriginDDFor = i;
+            cmRenderOriginDD();
+            var btn = ev.currentTarget;
+            var r = btn.getBoundingClientRect();
+            dd.style.display = 'block';
+            dd.style.top = (r.bottom + 6) + 'px';
+            dd.style.left = r.left + 'px';
+            dd.style.width = Math.max(260, r.width) + 'px';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+            btn.classList.add('open');
+        }
+        function cmCloseOriginDD() {
+            cmOriginDDFor = -1;
+            var dd = document.getElementById('cmOriginDD');
+            if (dd) dd.style.display = 'none';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+        }
+        function cmRenderOriginDD() {
+            var i = cmOriginDDFor;
+            if (i === -1 || !cmNotices[i]) return;
+            var dd = document.getElementById('cmOriginDD');
+            var n = cmNotices[i];
+            dd.innerHTML = CM_ORIGIN_GROUPS.map(function (g) {
+                var opts = g.options.map(function (o) {
+                    var owner = cmOriginOwner(o, i);
+                    var checked = n.origins.indexOf(o) !== -1;
+                    var disabled = owner !== -1;
+                    var ownerLabel = disabled ? (cmNotices[owner].noticeId || ('Notice ' + (owner + 1))) : '';
+                    return '<label class="cm-msel-opt' + (disabled ? ' disabled' : '') + '">' +
+                        '<input type="checkbox"' + (checked ? ' checked' : '') + (disabled ? ' disabled' : '') +
+                            ' onchange="cmToggleOrigin(' + i + ',\'' + cmEsc(o) + '\',this.checked)">' +
+                        '<span>' + cmEsc(o) + '</span>' +
+                        (disabled ? '<span class="cm-msel-used">Used in ' + cmEsc(ownerLabel) + '</span>' : '') +
+                    '</label>';
+                }).join('');
+                return '<div class="cm-msel-group-label">' + cmEsc(g.group) + '</div>' + opts;
+            }).join('');
+        }
+        function cmToggleOrigin(i, value, checked) {
+            var owner = cmOriginOwner(value, i);
+            if (checked && owner !== -1) { cmRenderOriginDD(); return; } // guarded — the option is disabled, this shouldn't fire
+            var arr = cmNotices[i].origins;
+            var idx = arr.indexOf(value);
+            if (checked && idx === -1) arr.push(value);
+            if (!checked && idx !== -1) arr.splice(idx, 1);
+            cmPersistNotices();
+            cmUpdateOriginField(i);
+            cmRenderOriginDD();
+        }
+        function cmRemoveOrigin(i, value) {
+            var arr = cmNotices[i].origins;
+            var idx = arr.indexOf(value);
+            if (idx !== -1) arr.splice(idx, 1);
+            cmPersistNotices();
+            cmUpdateOriginField(i);
+            if (cmOriginDDFor === i) cmRenderOriginDD();
+        }
+        // Refreshes one notice's closed-field chip display without rebuilding the
+        // whole list — keeps the dropdown panel (and any in-progress typing in the
+        // other fields) untouched.
+        function cmUpdateOriginField(i) {
+            var btn = document.querySelector('.cm-msel-btn[data-i="' + i + '"]');
+            if (btn) {
+                var content = btn.querySelector('.cm-msel-content');
+                if (content) {
+                    content.innerHTML = cmOriginChipsHtml(i);
+                    cmUpdateOriginOverflowHint(content);
+                }
+            }
+            var field = btn ? btn.closest('.cm-field--origin') : null;
+            if (field) {
+                var existing = field.querySelector('.cm-msel-error');
+                if (existing) existing.remove();
+                var html = cmOriginConflictHtml(i);
+                if (html) field.insertAdjacentHTML('beforeend', html);
+            }
+        }
+        document.addEventListener('click', function (e) {
+            var dd = document.getElementById('cmOriginDD');
+            if (dd && dd.style.display === 'block' && !dd.contains(e.target) && !e.target.closest('.cm-msel-btn')) {
+                cmCloseOriginDD();
+            }
+        });
+        function cmAddMapping(i) {
+            cmNotices[i].mappings.push({ fieldKey: '', jsonKey: '' });
+            cmPersistNotices();
+            cmRenderNotices();
+        }
+        function cmRemoveMapping(i, j) {
+            cmNotices[i].mappings.splice(j, 1);
+            if (!cmNotices[i].mappings.length) cmNotices[i].mappings.push({ fieldKey: '', jsonKey: '' });
+            cmPersistNotices();
+            cmRenderNotices();
+        }
+
+        // ── Upload Sample JSON → extract keys → map to Consent Fields ───────────────
+        // Lets a user hand over a real payload instead of hand-typing dot-paths: every
+        // key the file actually contains is listed, and each one is assigned to a
+        // Consent Field (or left unmapped) before the mappings are written in bulk.
+        var ukNoticeIndex = null;
+        var ukExtractedKeys = [];
+        function cmFlattenJson(obj, prefix) {
+            var out = [];
+            if (obj !== null && typeof obj === 'object' && !Array.isArray(obj)) {
+                Object.keys(obj).forEach(function (k) {
+                    var path = prefix ? prefix + '.' + k : k;
+                    var v = obj[k];
+                    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                        out = out.concat(cmFlattenJson(v, path));
+                    } else {
+                        out.push({ path: path, value: v });
+                    }
+                });
+            }
+            return out;
+        }
+        function cmShowUploadError(i, msg) {
+            var el = document.getElementById('cmUploadErr' + i);
+            if (!el) return;
+            el.textContent = msg;
+            el.style.display = 'flex';
+        }
+        function cmOnJsonFileSelected(i, input) {
+            var file = input.files && input.files[0];
+            input.value = ''; // allow re-selecting the same file later
+            if (!file) return;
+            var errEl = document.getElementById('cmUploadErr' + i);
+            if (errEl) errEl.style.display = 'none';
+            var reader = new FileReader();
+            reader.onload = function (e) {
+                var parsed;
+                try {
+                    parsed = JSON.parse(e.target.result);
+                } catch (err) {
+                    cmShowUploadError(i, 'Invalid JSON file: ' + err.message);
+                    return;
+                }
+                var keys = cmFlattenJson(parsed, '');
+                if (!keys.length) {
+                    cmShowUploadError(i, 'No mappable keys were found in that file.');
+                    return;
+                }
+                cmOpenMapKeysDrawer(i, file.name, keys);
+            };
+            reader.onerror = function () { cmShowUploadError(i, 'Could not read that file.'); };
+            reader.readAsText(file);
+        }
+        function cmOpenMapKeysDrawer(i, filename, keys) {
+            ukNoticeIndex = i;
+            ukExtractedKeys = keys;
+            document.getElementById('ukSubtitle').textContent =
+                'From ' + filename + ' — ' + keys.length + ' key' + (keys.length === 1 ? '' : 's') + ' found';
+            document.getElementById('ukErr').style.display = 'none';
+            cmRenderMapKeysRows();
+            document.getElementById('ukOverlay').classList.add('open');
+            document.getElementById('ukDrawer').classList.add('open');
+        }
+        function cmCloseMapKeysDrawer() {
+            document.getElementById('ukOverlay').classList.remove('open');
+            document.getElementById('ukDrawer').classList.remove('open');
+        }
+        function cmRenderMapKeysRows() {
+            var el = document.getElementById('ukRows');
+            var notice = cmNotices[ukNoticeIndex];
+            el.innerHTML = ukExtractedKeys.map(function (k, idx) {
+                // If this notice already maps this exact JSON key, pre-select that
+                // field — makes re-uploading the same sample to refine a mapping safe.
+                var existing = notice.mappings.filter(function (m) { return m.jsonKey === k.path; })[0];
+                var preselect = existing ? existing.fieldKey : '';
+                var fieldOpts = '<option value="">Don&rsquo;t map</option>' + cmFields.map(function (f) {
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === preselect ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
+                }).join('');
+                var valDisplay = (k.value === null) ? 'null' : (typeof k.value === 'object') ? JSON.stringify(k.value) : String(k.value);
+                if (valDisplay.length > 42) valDisplay = valDisplay.slice(0, 42) + '…';
+                return '<div class="uk-row">' +
+                    '<div class="uk-path"><code>' + cmEsc(k.path) + '</code><div class="uk-val">' + cmEsc(valDisplay) + '</div></div>' +
+                    '<select class="cm-select uk-sel" data-idx="' + idx + '">' + fieldOpts + '</select>' +
+                '</div>';
+            }).join('');
+        }
+        function cmApplyExtractedMapping() {
+            var i = ukNoticeIndex;
+            if (i === null || !cmNotices[i]) return;
+            var mappings = cmNotices[i].mappings;
+            var applied = 0;
+            document.querySelectorAll('#ukRows .uk-sel').forEach(function (sel) {
+                var fieldKey = sel.value;
+                if (!fieldKey) return;
+                var path = ukExtractedKeys[parseInt(sel.getAttribute('data-idx'), 10)].path;
+                var existing = mappings.filter(function (m) { return m.jsonKey === path; })[0];
+                if (existing) {
+                    existing.fieldKey = fieldKey;
+                } else {
+                    // drop the single still-blank placeholder row before adding real ones
+                    if (mappings.length === 1 && !mappings[0].fieldKey && !mappings[0].jsonKey) mappings.length = 0;
+                    mappings.push({ fieldKey: fieldKey, jsonKey: path });
+                }
+                applied++;
+            });
+            if (!applied) {
+                var errEl = document.getElementById('ukErr');
+                errEl.textContent = 'Map at least one key to a Consent Field before applying.';
+                errEl.style.display = 'flex';
+                return;
+            }
+            cmPersistNotices();
+            cmRenderNotices();
+            cmCloseMapKeysDrawer();
+        }
+        function cmMapField(i, j, key, value) {
+            cmNotices[i].mappings[j][key] = value;
+            cmPersistNotices();
+        }
+        function cmMapFieldSelect(i, j, fieldKey) {
+            var m = cmNotices[i].mappings[j];
+            m.fieldKey = fieldKey;
+            var f = cmFields.filter(function (x) { return x.key === fieldKey; })[0];
+            m.field = f ? f.title : ''; // cached label only, for display if the field is later deleted
+            cmPersistNotices();
+        }
+
         function openApiKeysView() {
             _showPanel('api-keys-view', 'API Keys', 'acc-integrations');
             setTimeout(function(){ if(window.akInit) window.akInit(); }, 50);
@@ -3999,166 +4842,6 @@
             panel.remove();
         }
 
-        // Consent Management — standalone page (Account Setup > "Consent Management"),
-        // mirroring Account Notification's page behavior: its own header/body, an empty
-        // state when unconfigured, a summary view once set up, and an inline form to
-        // configure/edit — rather than an inline-expand row panel.
-        var CM_CHANNELS = ['Email', 'SMS', 'WhatsApp', 'Voice / Call'];
-        var CM_KEY = 'sec-accsettings-extra::consent_management';
-        function cmGetSaved() { return STG_SETTINGS_CACHE[CM_KEY] || {}; }
-        window.cmInit = function () {
-            var saved = cmGetSaved();
-            var isSet = saved.status === 'Configured';
-            document.getElementById('cm-form-page').style.display = 'none';
-            if (isSet) {
-                cmRenderSummary(saved);
-                document.getElementById('cm-empty-page').style.display = 'none';
-                document.getElementById('cm-summary-page').style.display = 'flex';
-                document.getElementById('cm-header-btn').style.display = 'flex';
-            } else {
-                document.getElementById('cm-summary-page').style.display = 'none';
-                document.getElementById('cm-empty-page').style.display = 'flex';
-                document.getElementById('cm-header-btn').style.display = 'none';
-            }
-        };
-        // Small stroke-style icon per channel, reused in both the summary's channel
-        // cards and the form's channel checklist so the two stay visually consistent.
-        var CM_CHANNEL_ICONS = {
-            'Email': '<path d="M4 4h16v16H4z"/><path d="M4 6l8 7 8-7"/>',
-            'SMS': '<path d="M4 4h16v12H8l-4 4V4z"/>',
-            'WhatsApp': '<path d="M12 2a10 10 0 0 0-8.5 15.2L2 22l4.9-1.5A10 10 0 1 0 12 2z"/><path d="M8.5 8.5c.3 2.5 2.7 4.9 5.2 5.2"/>',
-            'Voice / Call': '<path d="M3 5a2 2 0 0 1 2-2h2l2 5-2 1a12 12 0 0 0 6 6l1-2 5 2v2a2 2 0 0 1-2 2A16 16 0 0 1 3 5z"/>'
-        };
-        function cmChannelIconSvg(ch, color) {
-            return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (CM_CHANNEL_ICONS[ch] || '') + '</svg>';
-        }
-        function cmRenderSummary(saved) {
-            var channels = saved.channels || [];
-            var redacto = saved.redacto || {};
-
-            var kpiRow = document.getElementById('cm-kpi-row');
-            if (kpiRow) {
-                var enabled = saved.enabled !== false;
-                kpiRow.innerHTML =
-                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid ' + (enabled ? '#16a34a' : '#9ca3af') + ';">' +
-                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Status</div>' +
-                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (enabled ? 'Enabled' : 'Disabled') + '</div>' +
-                    '</div>' +
-                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid #2563eb;">' +
-                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Channels Protected</div>' +
-                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + channels.length + ' / ' + CM_CHANNELS.length + '</div>' +
-                    '</div>' +
-                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid #d97706;">' +
-                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Default Status</div>' +
-                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (saved.defaultStatus || '–') + '</div>' +
-                    '</div>' +
-                    '<div style="background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.05);border-left:4px solid ' + (redacto.enabled ? '#111827' : '#9ca3af') + ';">' +
-                        '<div style="font-size:10.5px;color:#9ca3af;font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Redacto Sync</div>' +
-                        '<div style="font-size:16px;font-weight:700;color:#111827;">' + (redacto.enabled ? 'Connected' : 'Not Connected') + '</div>' +
-                    '</div>';
-            }
-
-            var grid = document.getElementById('cm-channel-grid');
-            if (grid) {
-                grid.innerHTML = CM_CHANNELS.map(function (ch) {
-                    var required = channels.indexOf(ch) !== -1;
-                    var color = required ? '#2563eb' : '#9ca3af';
-                    return '<div class="cm-channel-card"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">' +
-                            '<div style="width:26px;height:26px;border-radius:7px;background:' + (required ? '#eff6ff' : '#f3f4f6') + ';display:flex;align-items:center;justify-content:center;flex-shrink:0;">' + cmChannelIconSvg(ch, color) + '</div>' +
-                            '<div class="cm-ch-name" style="margin-bottom:0;">' + ch + '</div>' +
-                        '</div>' +
-                        '<span class="' + (required ? 'stg-status-configured' : 'stg-status-inactive') + '">' + (required ? 'Consent Required' : 'Not Required') + '</span></div>';
-                }).join('');
-            }
-
-            var defEl = document.getElementById('cm-sum-default'); if (defEl) defEl.textContent = saved.defaultStatus || '–';
-            var capEl = document.getElementById('cm-sum-capture'); if (capEl) capEl.textContent = saved.capturePoint || '–';
-            var remEl = document.getElementById('cm-sum-reminder'); if (remEl) remEl.textContent = (saved.reminderDays !== undefined ? saved.reminderDays + ' days' : '–');
-
-            var redactoCard = document.getElementById('cm-sum-redacto-card');
-            if (redactoCard) {
-                if (redacto.enabled) {
-                    redactoCard.style.display = 'block';
-                    document.getElementById('cm-sum-redacto').innerHTML = '<span class="stg-status-configured">Connected</span>';
-                    document.getElementById('cm-sum-redacto-env').textContent = redacto.environment || '–';
-                    document.getElementById('cm-sum-redacto-ws').textContent = redacto.workspaceId || '–';
-                    document.getElementById('cm-sum-redacto-checkapi').textContent = redacto.checkApiBeforeSend !== false ? 'On' : 'Off';
-                } else {
-                    redactoCard.style.display = 'none';
-                }
-            }
-        }
-        function cmToggleRedactoFields() {
-            var on = document.getElementById('cmRedactoEnabled').checked;
-            document.getElementById('cm-redacto-fields').style.display = on ? 'block' : 'none';
-        }
-        function cmCopyRedactoWebhook(btn) {
-            var input = document.getElementById('cmRedactoWebhook');
-            input.select();
-            navigator.clipboard && navigator.clipboard.writeText(input.value).catch(function(){});
-            var original = btn.textContent;
-            btn.textContent = 'Copied';
-            setTimeout(function(){ btn.textContent = original; }, 1500);
-        }
-        function cmShowForm() {
-            var saved = cmGetSaved();
-            var enabled = saved.enabled !== false;
-            var savedChannels = saved.channels || CM_CHANNELS.slice();
-            document.getElementById('cmEnabled').checked = enabled;
-            document.getElementById('cmDefault').value = saved.defaultStatus || 'Opt-out';
-            document.getElementById('cmCapture').value = saved.capturePoint || 'Registration Form';
-            document.getElementById('cmReminder').value = saved.reminderDays !== undefined ? saved.reminderDays : 180;
-            document.getElementById('cm-channel-checks').innerHTML = CM_CHANNELS.map(function (ch) {
-                var checked = savedChannels.indexOf(ch) !== -1 ? ' checked' : '';
-                return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;padding:6px 0;">' +
-                    '<input type="checkbox" class="cmChannelCheck" value="' + ch + '"' + checked + '>' +
-                    cmChannelIconSvg(ch, '#6b7280') + ch +
-                '</label>';
-            }).join('');
-            var redacto = saved.redacto || {};
-            document.getElementById('cmRedactoEnabled').checked = !!redacto.enabled;
-            document.getElementById('cmRedactoEnv').value = redacto.environment || 'Sandbox';
-            document.getElementById('cmRedactoWorkspace').value = redacto.workspaceId || '';
-            document.getElementById('cmRedactoApiKey').value = redacto.apiKey || '';
-            document.getElementById('cmRedactoCheckApi').checked = redacto.checkApiBeforeSend !== false;
-            cmToggleRedactoFields();
-            document.getElementById('cm-empty-page').style.display = 'none';
-            document.getElementById('cm-summary-page').style.display = 'none';
-            document.getElementById('cm-form-page').style.display = 'flex';
-        }
-        function cmCancelForm() { cmInit(); }
-        function cmSaveConfig() {
-            var enabled = document.getElementById('cmEnabled').checked;
-            var channels = Array.prototype.filter.call(document.querySelectorAll('.cmChannelCheck'), function (c) { return c.checked; })
-                .map(function (c) { return c.value; });
-            var defaultStatus = document.getElementById('cmDefault').value;
-            var capturePoint = document.getElementById('cmCapture').value;
-            var reminderDays = parseInt(document.getElementById('cmReminder').value, 10) || 0;
-            var redactoEnabled = document.getElementById('cmRedactoEnabled').checked;
-            var redacto = {
-                enabled: redactoEnabled,
-                environment: document.getElementById('cmRedactoEnv').value,
-                workspaceId: document.getElementById('cmRedactoWorkspace').value.trim(),
-                apiKey: document.getElementById('cmRedactoApiKey').value.trim(),
-                checkApiBeforeSend: document.getElementById('cmRedactoCheckApi').checked,
-                webhookUrl: document.getElementById('cmRedactoWebhook').value
-            };
-            var isSet = enabled && channels.length > 0;
-            var value = {
-                enabled: enabled, channels: channels, defaultStatus: defaultStatus,
-                capturePoint: capturePoint, reminderDays: reminderDays, redacto: redacto,
-                status: isSet ? 'Configured' : 'Not Set'
-            };
-            stgSaveSetting(CM_KEY, value);
-            // Keep the Account Setup list's own row badge for this item in sync.
-            document.querySelectorAll('.stg-section .stg-row-card').forEach(function (card) {
-                if (stgRowKey(card) !== CM_KEY) return;
-                var statusEl = card.querySelector('[class^="stg-status-"]');
-                if (statusEl) { statusEl.className = isSet ? 'stg-status-configured' : 'stg-status-inactive'; statusEl.textContent = isSet ? 'Configured' : 'Not Set'; }
-            });
-            cmInit();
-        }
-
         // Selects one Business Hours tile (24x7 / 24x5 / Custom) and clears the others —
         // used by the bespoke Business Hours configure panel below.
         function stgSelectBizHourTile(el) {
@@ -7928,7 +8611,7 @@
             },
             refreshToken: {
                 enabled: false, url: '', method: 'POST',
-                durationValue: 30, durationUnit: 'Minutes',
+                generationMode: 'Schedule', durationValue: 30, durationUnit: 'Minutes',
                 errorConditions: [{ type: 'Status', key: '', value: '401', location: 'Body' }]
             },
             acc3Open: {}, acc4Open: { request: true, refreshToken: false, fileUpload: false, saveResponse: false }
@@ -8237,10 +8920,19 @@
                     (c.location || 'Body') + ' key <b>' + (whEsc(c.key) || '&hellip;') + '</b> = <b>' + (whEsc(c.value) || '&hellip;') + '</b> &rarr; refresh token') + '</div>' +
             '</div>';
         }).join('');
+        var isEveryTime = rt.generationMode === 'Every time';
+        var genTileBase = 'flex:1;text-align:center;padding:10px 8px;border-radius:8px;cursor:pointer;font-size:12.5px;border:1px solid #E2E8F0;color:#64748B;transition:all .12s;';
+        var genTileActive = 'border-color:#7c3aed;background:#f5f3ff;color:#7c3aed;font-weight:600;';
         var body = !rt.enabled ? '<div class="whw-cond-empty">Turn this on to let the connector refresh its access token automatically.</div>' :
             '<div class="whw-fg"><label>Refresh Token URL</label><div><input class="whw-input" placeholder="https://example.com/oauth/refresh-token" value="' + whEsc(rt.url) + '" oninput="whw.refreshToken.url=this.value"></div></div>' +
             '<div class="whw-fg"><label>Request Method<br><span style="font-size:11px;color:#9ca3af;font-weight:400;">POST only</span></label><div><select class="whw-select" disabled><option selected>POST</option></select></div></div>' +
-            '<div class="whw-fg"><label>Refresh Token Duration</label><div style="display:flex;gap:10px;max-width:560px;"><input class="whw-input" type="number" min="1" style="max-width:160px;" value="' + whEsc(rt.durationValue) + '" oninput="whw.refreshToken.durationValue=this.value"><select class="whw-select" style="max-width:160px;" onchange="whw.refreshToken.durationUnit=this.value"><option ' + (rt.durationUnit === 'Seconds' ? 'selected' : '') + '>Seconds</option><option ' + (rt.durationUnit === 'Minutes' ? 'selected' : '') + '>Minutes</option><option ' + (rt.durationUnit === 'Hours' ? 'selected' : '') + '>Hours</option></select></div></div>' +
+            '<div class="whw-fg"><label>Refresh Token Generation</label><div style="display:flex;gap:10px;max-width:400px;">' +
+                '<div onclick="whwSetRefreshGenMode(\'Schedule\')" style="' + genTileBase + (!isEveryTime ? genTileActive : '') + '">On a Schedule</div>' +
+                '<div onclick="whwSetRefreshGenMode(\'Every time\')" style="' + genTileBase + (isEveryTime ? genTileActive : '') + '">Every time</div>' +
+            '</div></div>' +
+            (isEveryTime ?
+                '<div class="whw-cond-empty" style="text-align:left;padding:8px 2px;">A new refresh token will be requested before <b>every</b> webhook call, instead of on a fixed schedule.</div>' :
+                '<div class="whw-fg"><label>Refresh Token Duration</label><div style="display:flex;gap:10px;max-width:560px;"><input class="whw-input" type="number" min="1" style="max-width:160px;" value="' + whEsc(rt.durationValue) + '" oninput="whw.refreshToken.durationValue=this.value"><select class="whw-select" style="max-width:160px;" onchange="whw.refreshToken.durationUnit=this.value"><option ' + (rt.durationUnit === 'Seconds' ? 'selected' : '') + '>Seconds</option><option ' + (rt.durationUnit === 'Minutes' ? 'selected' : '') + '>Minutes</option><option ' + (rt.durationUnit === 'Hours' ? 'selected' : '') + '>Hours</option></select></div></div>') +
             '<div class="whw-fg"><label>Auto-Generate On Error<br><span style="font-size:11px;color:#9ca3af;font-weight:400;">Any one match triggers an auto refresh + retry</span></label><div>' +
                 (condRows || '<div class="whw-cond-empty">No error conditions added yet.</div>') +
                 '<div class="whw-cond-add"><button class="whw-link-btn" onclick="whwAddRefreshCond()">+ Add Condition</button></div>' +
@@ -8256,6 +8948,10 @@
     function whwToggleRefreshTokenEnabled() {
         whw.refreshToken.enabled = !whw.refreshToken.enabled;
         whw.acc4Open.refreshToken = true;
+        document.getElementById('whw-body').innerHTML = whwRenderStep4();
+    }
+    function whwSetRefreshGenMode(mode) {
+        whw.refreshToken.generationMode = mode;
         document.getElementById('whw-body').innerHTML = whwRenderStep4();
     }
     function whwAddRefreshCond() {
