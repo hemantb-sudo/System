@@ -623,6 +623,17 @@
                         '</div>' +
                     '</div>' +
                     '<div class="cm-notice-map">' +
+                        '<div class="cm-paste-wrap">' +
+                            '<div class="cm-map-hd"><span class="cm-map-title">Extract Keys from JSON</span><span class="cm-help">Paste a sample JSON payload, then click Extract Keys to map each one to a Consent Field below.</span></div>' +
+                            '<textarea id="cmPasteJson' + i + '" class="cm-paste-ta" placeholder=\'e.g. {&quot;consent&quot;:{&quot;status&quot;:&quot;opt-in&quot;}}\'></textarea>' +
+                            '<div class="cm-paste-actions">' +
+                                '<button type="button" class="cf-btn-ghost" onclick="cmExtractPastedJson(' + i + ')">' +
+                                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:-2px;"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                                    'Extract Keys' +
+                                '</button>' +
+                            '</div>' +
+                            '<div class="cf-err" id="cmPasteErr' + i + '" style="display:none;"></div>' +
+                        '</div>' +
                         '<div class="cm-map-hd"><span class="cm-map-title">JSON Key Mapping</span><span class="cm-help">Map each consent field this notice stores to the JSON key it is sent under.</span></div>' +
                         '<div class="cm-map-rows">' + mapRows + '</div>' +
                         '<div class="cm-map-footer-actions">' +
@@ -802,12 +813,13 @@
             }
             return out;
         }
-        function cmShowUploadError(i, msg) {
-            var el = document.getElementById('cmUploadErr' + i);
+        function cmShowErrEl(elId, msg) {
+            var el = document.getElementById(elId);
             if (!el) return;
             el.textContent = msg;
             el.style.display = 'flex';
         }
+        function cmShowUploadError(i, msg) { cmShowErrEl('cmUploadErr' + i, msg); }
         function cmOnJsonFileSelected(i, input) {
             var file = input.files && input.files[0];
             input.value = ''; // allow re-selecting the same file later
@@ -832,6 +844,25 @@
             };
             reader.onerror = function () { cmShowUploadError(i, 'Could not read that file.'); };
             reader.readAsText(file);
+        }
+        // Paste JSON straight in, rather than uploading a file — same extraction and
+        // the same Map Extracted Keys drawer either way.
+        function cmExtractPastedJson(i) {
+            var ta = document.getElementById('cmPasteJson' + i);
+            var errElId = 'cmPasteErr' + i;
+            document.getElementById(errElId).style.display = 'none';
+            var raw = (ta.value || '').trim();
+            if (!raw) { cmShowErrEl(errElId, 'Paste a JSON payload first.'); return; }
+            var parsed;
+            try {
+                parsed = JSON.parse(raw);
+            } catch (err) {
+                cmShowErrEl(errElId, 'Invalid JSON: ' + err.message);
+                return;
+            }
+            var keys = cmFlattenJson(parsed, '');
+            if (!keys.length) { cmShowErrEl(errElId, 'No mappable keys were found in that JSON.'); return; }
+            cmOpenMapKeysDrawer(i, 'pasted JSON', keys);
         }
         function cmOpenMapKeysDrawer(i, filename, keys) {
             ukNoticeIndex = i;
