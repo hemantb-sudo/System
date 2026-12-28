@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Limited View — Raw HTML Preview</title>
+<link rel="stylesheet" href="css/styles.css">
+<style>
+  /* Pure HTML/CSS interactivity for this static preview only — no JS.
+     Hidden native inputs + :has()/:checked drive the same visual states
+     the real app's JS would otherwise apply. */
+  /* The two radios live as direct children of #lvFormBody — not nested inside
+     the .lvf-sec-card labels (those only link via for=/id=) — so :has() needs
+     to be anchored at #lvFormBody and then reach the specific label/panel by
+     id, rather than on the label itself. Default panel visibility is set here
+     in the stylesheet (not inline on the elements) so these rules can win. */
+  #lvRadioLM, #lvRadioAM { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
+  #lvFieldGridLM { display:block; }
+  #lvFieldGridAM { display:none; }
+  #lvFormBody:has(#lvRadioAM:checked) #lvFieldGridLM { display:none; }
+  #lvFormBody:has(#lvRadioAM:checked) #lvFieldGridAM { display:block; }
+  #lvFormBody:has(#lvRadioLM:checked) label[for="lvRadioLM"],
+  #lvFormBody:has(#lvRadioAM:checked) label[for="lvRadioAM"] {
+    border-color:#6366f1;background:#f5f3ff;box-shadow:0 0 0 3px rgba(99,102,241,.08);
+  }
+  #lvFormBody:has(#lvRadioLM:checked) label[for="lvRadioLM"]::after,
+  #lvFormBody:has(#lvRadioAM:checked) label[for="lvRadioAM"]::after {
+    content:'';position:absolute;top:12px;right:12px;width:8px;height:8px;border-radius:50%;background:#6366f1;
+  }
+  #lvFormBody:has(#lvRadioLM:checked) label[for="lvRadioLM"] .lvf-sec-card-badge,
+  #lvFormBody:has(#lvRadioAM:checked) label[for="lvRadioAM"] .lvf-sec-card-badge {
+    background:#eef2ff;color:#6366f1;
+  }
+  .lvf-multisel-opt input, .lvam-field-row input { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
+  .lvf-multisel-opt:has(input:checked){background:#eef2ff;color:#4f46e5;font-weight:600;}
+  .lvf-multisel-opt:has(input:checked) .lvf-multisel-check{border-color:#6366f1;background:#6366f1;}
+  .lvf-multisel-opt:has(input:checked) .lvf-multisel-check svg{opacity:1;}
+  .lvf-multisel-check svg{opacity:0;}
+  .lvam-field-row:has(input:checked){background:#eef2ff;}
+  .lvam-field-row:has(input:checked):hover{background:#e0e7ff;}
+  .lvam-field-row:has(input:checked) .lvam-field-check{background:#6366f1;border-color:#6366f1;}
+  .lvam-field-row:has(input:checked) .lvam-field-check svg{opacity:1;}
+  .lvam-field-row:has(input:checked) .lvam-field-name{color:#4338ca;font-weight:600;}
+</style>
+</head>
+<body>
+
+<div id="limited-view-view" class="active">
+  <div style="flex:1;overflow:hidden;display:flex;flex-direction:column;background:#f3f4f6;">
+
+    <button class="lv-link-btn" id="lvBackLink" style="display:none;">
+      <span id="lvBackLinkLabel"></span>
+    </button>
+
+    <!-- LIST -->
+    <div id="lvListView" style="display:none;">
+      <div class="lv-header">
+        <div class="lv-header-left">
+          <div class="lv-page-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></div>
+          <span class="lv-header-title">Limited View</span>
+        </div>
+      </div>
+      <div class="lv-toolbar">
+        <div class="lv-toolbar-left">
+          <div class="lv-filter-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 4.5h18M6 9.5h12M9 14.5h6M11 19.5h2" stroke="#4f6ef7" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
+          <div class="lv-filter-group">
+            <div class="lv-filter-item">
+              <label class="lv-filter-label">Module</label>
+              <select id="lvFilterSection" class="lv-filter-select">
+                <option value="">All Modules</option>
+                <option value="am">Application Manager</option>
+                <option value="lm">Lead Manager</option>
+              </select>
+            </div>
+            <div class="lv-filter-item">
+              <label class="lv-filter-label">User</label>
+              <select id="lvFilterManager" class="lv-filter-select">
+                <option value="">All Users</option>
+              </select>
+            </div>
+            <div class="lv-filter-item">
+              <label class="lv-filter-label">Status</label>
+              <select id="lvFilterStatus" class="lv-filter-select">
+                <option value="">All Status</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <button class="lv-apply-btn">Apply</button>
+          <button class="lv-reset-btn">Reset</button>
+        </div>
+        <div class="lv-toolbar-right">
+          <button class="lv-create-btn">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Add New View
+          </button>
+        </div>
+      </div>
+      <div class="lv-content-card">
+        <div id="lvTableWrap"></div>
+      </div>
+    </div>
+
+    <!-- CONFIGURE VIEW -->
+    <div id="lvStep1View" style="display:none;"></div>
+    <div id="lvFormView" style="display:block;">
+      <!-- Hero Header -->
+      <div class="lvf-hero">
+        <div class="lvf-hero-left">
+          <button class="lvf-back"><svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M13 16l-6-6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div>
+            <div class="lvf-hero-title" id="lvFormTitle">Create New View</div>
+            <div class="lvf-hero-sub">Choose users and pick which fields they can see in their dashboard</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="lvf-body" id="lvFormBody">
+        <input type="radio" name="lvModuleTab" id="lvRadioLM" checked>
+        <input type="radio" name="lvModuleTab" id="lvRadioAM">
+
+        <!-- Step 1: Users Card -->
+        <div class="lvf-card">
+          <div class="lvf-card-header">
+            <div class="lvf-card-icon users"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg></div>
+            <div class="lvf-card-header-text">
+              <div class="lvf-card-title">Who is this view for?</div>
+              <div class="lvf-card-desc">Select one or more users who will see this limited view</div>
+            </div>
+          </div>
+          <div class="lvf-multisel" id="lvMultiSelect">
+            <div class="lvf-multisel-dropdown" id="lvMultiDropdown" style="display:block;position:static;box-shadow:none;border:1.5px solid #e5e7eb;border-radius:10px;margin-top:4px;">
+              <div class="lvf-multisel-search-wrap">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="#9ca3af" stroke-width="1.5"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l3.5 3.5"/></svg>
+                <input type="text" class="lvf-multisel-search" id="lvMultiSearch" placeholder="Search users...">
+              </div>
+              <div class="lvf-multisel-options" id="lvMultiOptions">
+                <label class="lvf-multisel-opt">
+                  <input type="checkbox">
+                  <div class="lvf-multisel-check"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  <div class="lvf-multisel-opt-avatar lv-avatar v1">PS</div>
+                  Priya Sharma
+                </label>
+                <label class="lvf-multisel-opt">
+                  <input type="checkbox">
+                  <div class="lvf-multisel-check"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  <div class="lvf-multisel-opt-avatar lv-avatar v2">RV</div>
+                  Rohit Verma
+                </label>
+                <label class="lvf-multisel-opt">
+                  <input type="checkbox">
+                  <div class="lvf-multisel-check"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  <div class="lvf-multisel-opt-avatar lv-avatar v3">AM</div>
+                  Ankit Mehta
+                </label>
+                <label class="lvf-multisel-opt">
+                  <input type="checkbox">
+                  <div class="lvf-multisel-check"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  <div class="lvf-multisel-opt-avatar lv-avatar v4">NK</div>
+                  Neha Kulkarni
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: Section Selection Cards -->
+        <div class="lvf-card">
+          <div class="lvf-card-header">
+            <div class="lvf-card-icon sections"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+            <div class="lvf-card-header-text">
+              <div class="lvf-card-title">Which Module to configure?</div>
+              <div class="lvf-card-desc">Pick a module to choose what fields are visible there</div>
+            </div>
+          </div>
+          <div class="lvf-section-cards" id="lvSectionToggle">
+            <label class="lvf-sec-card" for="lvRadioLM" data-sec="lm">
+              <div class="lvf-sec-card-top">
+                <div class="lvf-sec-card-icon lm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg></div>
+                <div class="lvf-sec-card-badge" id="lvLmCount">0 fields</div>
+              </div>
+              <div class="lvf-sec-card-name">Lead Manager</div>
+              <div class="lvf-sec-card-desc">Choose which lead and campaign fields are visible to the selected users in Lead Manager</div>
+            </label>
+            <label class="lvf-sec-card" for="lvRadioAM" data-sec="am">
+              <div class="lvf-sec-card-top">
+                <div class="lvf-sec-card-icon am"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M9 2v4M15 2v4M3 10h18"/></svg></div>
+                <div class="lvf-sec-card-badge" id="lvAmCount">0 fields</div>
+              </div>
+              <div class="lvf-sec-card-name">Application Manager</div>
+              <div class="lvf-sec-card-desc">Choose which form fields and lead details are visible to the selected users in Application Manager</div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Step 3: Field Selection -->
+        <div class="lvf-card lvf-fields-card">
+          <div class="lvf-card-header">
+            <div class="lvf-card-icon fields"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg></div>
+            <div class="lvf-card-header-text">
+              <div class="lvf-card-title">Choose visible fields</div>
+              <div class="lvf-card-desc">Click on a field to show or hide it for the selected users</div>
+            </div>
+            <div class="lvf-field-actions">
+              <div class="lvf-search-mini">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.5"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <input type="text" id="lvFieldSearchInput" placeholder="Search fields...">
+              </div>
+              <button class="lvf-action-link"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><rect x="3" y="3" width="14" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M6 10l3 3 5-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg> Select all</button>
+              <button class="lvf-action-link"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><rect x="3" y="3" width="14" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/></svg> Clear all</button>
+            </div>
+          </div>
+
+          <div id="lvFieldGrid" class="lvf-grid">
+
+            <!-- Lead Manager fields (shown while the Lead Manager tile is selected) -->
+            <div id="lvFieldGridLM">
+              <div class="lvam-lm-panel">
+                <div class="lvam-ct-header">
+                  <div class="lvam-ct-header-left">
+                    <div class="lvam-ct-form-name">Lead Manager Fields</div>
+                    <div class="lvam-ct-form-stats"><span class="lvam-ct-sel-num">0</span> of 24 fields</div>
+                  </div>
+                </div>
+                <div class="lvam-ct-groups">
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Lead Details</div><span class="lvam-grp-count">0/14</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Country Dial Code</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registered Country</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">State</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">City</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Course</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Device</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Channel</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Widget Name</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">First User Activity Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Last User Activity Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Email Verification Status</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Lead Id</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Mobile Verification Status</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Campaign Details</div><span class="lvam-grp-count">0/4</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Name</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Source</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Medium</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">UTM Source</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Miscellaneous</div><span class="lvam-grp-count">0/3</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Tags</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Notes</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Priority</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Admin Fields</div><span class="lvam-grp-count">0/3</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Created By</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Modified By</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Created Date</span></label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Application Manager fields (shown while the Application Manager tile is selected) -->
+            <div id="lvFieldGridAM">
+              <div class="lvam-lm-panel">
+                <div class="lvam-ct-header">
+                  <div class="lvam-ct-header-left">
+                    <div class="lvam-ct-form-name">Application Manager Fields</div>
+                    <div class="lvam-ct-form-stats"><span class="lvam-ct-sel-num">0</span> of 32 fields</div>
+                  </div>
+                </div>
+                <div class="lvam-ct-groups">
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Lead Details</div><span class="lvam-grp-count">0/14</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Country Dial Code</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registered Country</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">State</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">City</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Course</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Device</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Registration Channel</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Widget Name</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">First User Activity Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Last User Activity Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Email Verification Status</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Lead Id</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Mobile Verification Status</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Payment Details</div><span class="lvam-grp-count">0/4</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Payment Status</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Payment Amount</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Payment Date</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Transaction Id</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">User Details</div><span class="lvam-grp-count">0/4</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">User Name</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">User Email</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">User Mobile</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">User Role</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Campaign Details</div><span class="lvam-grp-count">0/4</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Name</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Source</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Campaign Medium</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">UTM Source</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Miscellaneous</div><span class="lvam-grp-count">0/3</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Tags</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Notes</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Priority</span></label>
+                    </div>
+                  </div>
+                  <div class="lvam-grp open">
+                    <div class="lvam-grp-hdr"><svg class="lvam-grp-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M8 5l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="lvam-grp-title">Admin Fields</div><span class="lvam-grp-count">0/3</span></div>
+                    <div class="lvam-grp-body">
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Created By</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Modified By</span></label>
+                      <label class="lvam-field-row"><input type="checkbox"><div class="lvam-field-check"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span class="lvam-field-name">Created Date</span></label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- Sticky Save Footer -->
+      <div class="lvf-footer" id="lvFormFooter">
+        <div class="lvf-footer-summary" id="lvFooterSummary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/></svg>
+          <span>0 fields selected</span>
+        </div>
+        <div class="lvf-footer-actions">
+          <button class="lvf-cancel-btn">Cancel</button>
+          <button class="lvf-save-btn">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Save View
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Shared Limited View row-action dropdown (fixed position, escapes table overflow clipping) -->
+<div id="lv-action-menu" style="display:none;position:fixed;background:#fff;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12),0 2px 8px rgba(0,0,0,.04);z-index:99999;min-width:180px;padding:6px;"></div>
+
+</body>
+</html>

@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Meritto Admin Dashboard</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    
-    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined">
+
   <script>if(sessionStorage.getItem('reopenMets')==='1'){document.documentElement.classList.add('restoring-mets');}</script>
   <link rel="stylesheet" href="/css/styles.css">
   <style>
@@ -163,11 +164,13 @@
         <aside class="sidebar" id="sidebar">
             <div class="sidebar-content">
                 <a class="sb-item" href="#"><span class="sb-item-icon">📊</span><span class="sb-item-label">Reports and Analytics</span><span class="sb-tooltip">Reports and Analytics</span></a>
-                <a class="sb-item active" href="#"><span class="sb-item-icon">👤</span><span class="sb-item-label">Lead Management</span><span class="sb-tooltip">Lead Management</span></a>
+                <a class="sb-item active" id="sb-lead-management" href="#"><span class="sb-item-icon">👤</span><span class="sb-item-label">Lead Manager</span><span class="sb-tooltip">Lead Manager</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">📋</span><span class="sb-item-label">Application Manager</span><span class="sb-tooltip">Application Manager</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">🎯</span><span class="sb-item-label">Opportunity List</span><span class="sb-tooltip">Opportunity List</span></a>
-                <a class="sb-item" href="#"><span class="sb-item-icon">🔭</span><span class="sb-item-label">Prospecta</span><span class="sb-tooltip">Prospecta</span></a>
+                <a class="sb-item" id="sb-extensions" href="#"><span class="sb-item-icon">🔭</span><span class="sb-item-label">Extension</span><span class="sb-tooltip">Extension</span></a>
+                <a class="sb-item" id="sb-consent-log" href="#"><span class="sb-item-icon">🛡️</span><span class="sb-item-label">Consent Management</span><span class="sb-tooltip">Consent Management</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">🏫</span><span class="sb-item-label">Exam Ecosystem</span><span class="sb-tooltip">Exam Ecosystem</span></a>
+                <a class="sb-item" id="sb-landing-page" href="#"><span class="sb-item-icon">🌐</span><span class="sb-item-label">Landing Page</span><span class="sb-tooltip">Landing Page</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">📅</span><span class="sb-item-label">Calendar Pro — Events</span><span class="sb-tooltip">Calendar Pro — Events</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">✅</span><span class="sb-item-label">Todo List</span><span class="sb-tooltip">Todo List</span></a>
                 <a class="sb-item" href="#"><span class="sb-item-icon">🗃️</span><span class="sb-item-label">Archival</span><span class="sb-tooltip">Archival</span></a>
@@ -187,6 +190,10 @@
 
         <main class="main" id="mainContent">
             <div id="page-usage"><div class="usage-page" id="usageContent"></div></div>
+            <div id="page-extensions" style="display:none;"></div>
+            <div id="page-consent-log" style="display:none;"></div>
+            <div id="page-landing-page" style="display:none;"></div>
+            <div id="page-lead-management" style="display:none;"><iframe id="leadManagerFrame" src="about:blank"></iframe></div>
             <div id="page-dashboard">
             <div class="page-header">
                 <h1>Admin Dashboard</h1>
@@ -1587,6 +1594,7 @@
                     <div id="cm-page">
 
                      <div class="cm-tabpanel active" id="cmTab-vendor">
+                      <div id="cmVendorErr" class="cf-err" style="display:none;"></div>
                       <div class="cm-card">
                         <div class="cm-card-hd">
                           <div class="cm-card-ico">
@@ -1599,14 +1607,20 @@
                         </div>
                         <div class="cm-card-bd">
                           <div class="cm-field">
-                            <label class="cm-label" for="cmVendor">Select Vendor</label>
+                            <label class="cm-label" for="cmVendor">Select Vendor <span class="cf-req">*</span></label>
                             <select id="cmVendor" class="cm-select" onchange="cmOnVendorChange()">
                               <option value="">Select a vendor</option>
-                              <option value="Idify">Idify</option>
+                              <option value="IDfy">IDfy</option>
                               <option value="Redacto">Redacto</option>
                               <option value="Concur">Concur</option>
+                              <option value="Custom">Custom</option>
                             </select>
                             <div class="cm-help">The vendor must be registered as a Consent Manager with the Data Protection Board of India.</div>
+                          </div>
+                          <div class="cm-field" id="cmCustomVendorField" style="display:none;margin-top:14px;">
+                            <label class="cm-label" for="cmCustomVendorName">Partner Name <span class="cf-req">*</span></label>
+                            <input type="text" id="cmCustomVendorName" class="cm-input-text" placeholder="e.g. your in-house consent platform" oninput="cmOnCustomVendorNameInput()">
+                            <div class="cm-help">Not using IDfy, Redacto or Concur? Name the partner you&rsquo;re connecting instead.</div>
                           </div>
                         </div>
                       </div>
@@ -1624,12 +1638,12 @@
                         <div class="cm-card-bd">
                           <div class="cm-fgrid">
                             <div class="cm-field">
-                              <label class="cm-label" for="cmVendorAccountId">Account ID</label>
+                              <label class="cm-label" for="cmVendorAccountId">Account ID <span class="cf-req">*</span></label>
                               <input type="text" id="cmVendorAccountId" class="cm-input-text" placeholder="e.g. acct_8f3a2c1d" oninput="cmOnVendorConfigFieldChange()">
                               <div class="cm-help">You would get this from your vendor&rsquo;s portal.</div>
                             </div>
                             <div class="cm-field">
-                              <label class="cm-label" for="cmVendorApiKey">API Key</label>
+                              <label class="cm-label" for="cmVendorApiKey">API Key <span class="cf-req">*</span></label>
                               <input type="password" id="cmVendorApiKey" class="cm-input-text" placeholder="Paste the API key issued by your vendor" oninput="cmOnVendorConfigFieldChange()">
                               <div class="cm-help">You would get this from your vendor&rsquo;s portal.</div>
                             </div>
@@ -1637,7 +1651,7 @@
                         </div>
                       </div>
 
-                      <div class="cm-card" style="margin-top:16px;">
+                      <div class="cm-card" id="cmNoticeSettingsCard" style="margin-top:16px;">
                         <div class="cm-card-hd">
                           <div class="cm-card-ico">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
@@ -1655,12 +1669,16 @@
                           </button>
                         </div>
                       </div>
+
+                      <div class="cm-vendor-footer">
+                        <button type="button" class="cf-btn-primary" onclick="cmSaveVendorSettings()">Save</button>
+                      </div>
                      </div><!-- /cmTab-vendor -->
 
                      <div class="cm-tabpanel" id="cmTab-fields">
 
                       <div class="cf-subtabbar">
-                        <button type="button" class="cf-subtab active" data-subtab="dynamic" onclick="cmSwitchFieldsSubtab('dynamic')">Dynamic</button>
+                        <button type="button" class="cf-subtab active" data-subtab="dynamic" onclick="cmSwitchFieldsSubtab('dynamic')">Fields</button>
                         <button type="button" class="cf-subtab" data-subtab="logic" onclick="cmSwitchFieldsSubtab('logic')">Logic</button>
                       </div>
 
@@ -1700,7 +1718,7 @@
                           </div>
                           <div class="cm-card-hd-txt">
                             <div class="cm-card-title">Processing Logic</div>
-                            <div class="cm-card-sub">Define conditions on a field&rsquo;s value under which processing is <b>not</b> functional &mdash; e.g. block processing while Consent Status equals Withdrawn.</div>
+                            <div class="cm-card-sub">Define conditions on a field&rsquo;s value under which processing is functional &mdash; e.g. allow processing while Consent Status equals Granted.</div>
                           </div>
                         </div>
                         <div class="cm-card-bd">
@@ -1719,8 +1737,6 @@
                   </div>
                 </div>
 
-                <!-- Shared Lead Origin Source multi-select panel (Notice Settings) -->
-                <div id="cmOriginDD" class="cm-msel-panel" style="display:none;"></div>
 
                 <!-- Consent Fields — Create / Edit Field drawer -->
                 <div id="cfOverlay" class="cf-overlay" onclick="cmCloseFieldDrawer()"></div>
@@ -1741,34 +1757,17 @@
                     </div>
 
                     <div class="cm-field" style="margin-bottom:18px;">
-                      <label class="cm-label">Field Type <span class="cf-req">*</span></label>
-                      <select id="cfType" class="cm-select" onchange="cmOnFieldTypeChange()">
-                        <option value="Text">Text Box</option>
-                        <option value="Dropdown">Dropdown</option>
-                        <option value="Date">Date</option>
-                        <option value="Checkbox">Checkbox</option>
-                      </select>
+                      <label class="cm-label">Field Type</label>
+                      <div class="cf-type-fixed">
+                        <span class="cf-type-fixed-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+                        <span class="cf-type-fixed-label">Text Box</span>
+                        <span class="cf-type-fixed-note">Only field type currently supported</span>
+                      </div>
                     </div>
 
-                    <div class="cm-field" id="cfValidationWrap" style="display:none;margin-bottom:18px;">
+                    <div class="cm-field" style="margin-bottom:18px;">
                       <label class="cm-label">Data Validation <span class="cf-req">*</span></label>
                       <div class="cf-dv-grid" id="cfValidationGrid"></div>
-                    </div>
-
-                    <div class="cm-field" id="cfOptionsWrap" style="display:none;margin-bottom:18px;">
-                      <label class="cm-label">Options <span class="cf-req">*</span></label>
-                      <div id="cfOptionRows" class="cm-map-rows"></div>
-                      <button type="button" class="cm-map-add" style="margin-top:10px;" onclick="cmAddFieldOption()">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        Add Option
-                      </button>
-                    </div>
-
-                    <div class="cm-field" id="cfDefaultCheckedWrap" style="display:none;margin-bottom:18px;">
-                      <div class="cf-inline-switch">
-                        <span class="cm-label" style="margin:0;">Checked by default</span>
-                        <label class="ea-toggle"><input type="checkbox" id="cfDefaultChecked"><span class="ea-tg-track"></span></label>
-                      </div>
                     </div>
 
                     <div class="cm-field">
@@ -1785,55 +1784,7 @@
                   </div>
                 </div>
 
-                <!-- Processing Logic — Create / Edit Rule drawer -->
-                <div id="clOverlay" class="cf-overlay" onclick="cmCloseLogicDrawer()"></div>
-                <div id="clDrawer" class="cf-drawer">
-                  <div class="cf-drawer-hd">
-                    <div class="cf-drawer-title" id="clDrawerTitle">Create Rule</div>
-                    <button type="button" class="cf-drawer-close" onclick="cmCloseLogicDrawer()">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                    </button>
-                  </div>
-                  <div class="cf-drawer-body">
-                    <div id="clErr" class="cf-err" style="display:none;"></div>
-
-                    <div class="cl-cond-row">
-                      <span class="cl-cond-tag">IF</span>
-                      <div class="cm-field" style="flex:1 1 220px;">
-                        <label class="cm-label">Field <span class="cf-req">*</span></label>
-                        <select id="clField" class="cm-select" onchange="cmOnLogicFieldChange()"></select>
-                      </div>
-                      <div class="cm-field" style="flex:1 1 160px;">
-                        <label class="cm-label">Operator <span class="cf-req">*</span></label>
-                        <select id="clOperator" class="cm-select" onchange="cmOnLogicOperatorChange()">
-                          <option value="equals">Equals</option>
-                          <option value="not_equals">Not equals</option>
-                          <option value="is_empty">Is empty</option>
-                          <option value="is_not_empty">Is not empty</option>
-                        </select>
-                      </div>
-                      <div class="cm-field" id="clValueWrap" style="flex:1 1 220px;">
-                        <label class="cm-label">Value <span class="cf-req">*</span></label>
-                        <select id="clValueSelect" class="cm-select" style="display:none;"></select>
-                        <input type="text" id="clValueText" class="cm-input-text" placeholder="Value to match">
-                      </div>
-                    </div>
-
-                    <div class="cl-outcome">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b42318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                      <div><b>THEN</b> processing will not be functional for any record matching this condition &mdash; it is held back from every notice&rsquo;s send until the condition no longer matches.</div>
-                    </div>
-
-                    <div class="cf-inline-switch" style="margin-top:4px;">
-                      <span class="cm-label" style="margin:0;">Rule active</span>
-                      <label class="ea-toggle"><input type="checkbox" id="clActive" checked><span class="ea-tg-track"></span></label>
-                    </div>
-                  </div>
-                  <div class="cf-drawer-ft">
-                    <button type="button" class="cf-btn-ghost" onclick="cmCloseLogicDrawer()">Cancel</button>
-                    <button type="button" class="cf-btn-primary" onclick="cmSubmitLogicRule()">Submit</button>
-                  </div>
-                </div>
+                <!-- Processing Logic drawers moved to body level for z-index/visibility -->
 
                 <!-- Notice Settings — Map Extracted Keys drawer (upload a sample JSON,
                      extract its keys, map each one to a Consent Field) -->
@@ -2349,6 +2300,16 @@
             </div>
         </div>
     </div>
+
+    <!-- Shared Lead Origin Source multi-select panel (Notice Settings) — kept
+         at body level, not nested inside #settings-view, because that view is
+         hidden (display:none) while other pages (like Extensions, which can
+         borrow the Notice Settings card out of #settings-view) are showing;
+         an ancestor's display:none would otherwise hide this fixed-position
+         panel too, however this element's own display is set. -->
+    <div id="cmOriginDD" class="cm-msel-panel" style="display:none;"></div>
+    <div id="clBpPopover" class="cl-bp-popover" style="display:none;"></div>
+    <div id="clRowMenu" class="cl-row-menu" style="display:none;"></div>
 
     <!-- Partial Access Drawer -->
     <div class="ak-modal-overlay" id="akPartialOverlay">
@@ -13870,5 +13831,80 @@ document.addEventListener('DOMContentLoaded', function() {
 </div>
 
 <script>window.__API_BASE__ = 'https://system-uf5p.onrender.com';</script>
+
+<!-- Extensions — Consent Field Create/Edit drawer (must be direct body child) -->
+<div id="extCfOverlay" class="cf-overlay" onclick="extCfCloseForm()"></div>
+<div id="extCfDrawer" class="cf-drawer">
+  <div class="cf-drawer-hd">
+    <div class="cf-drawer-title" id="extCfDrawerTitle">New Consent Field</div>
+    <button type="button" class="cf-drawer-close" onclick="extCfCloseForm()">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="cf-drawer-body">
+    <div id="extCfFormErr" class="cf-err" style="display:none;"></div>
+    <div class="cm-field" style="margin-bottom:18px;">
+      <label class="cm-label">Field Title <span class="cf-req">*</span></label>
+      <input type="text" id="extCfTitle" class="cm-input-text" placeholder="e.g. Consent Status" oninput="extCfOnTitleInput()">
+      <div class="cm-help">Field Key: <span id="extCfKeyPreview" class="cf-key">&mdash;</span> <span id="extCfKeyLocked" class="ext-cf-key-locked" style="display:none">(locked after creation)</span></div>
+    </div>
+    <div class="cm-field" style="margin-bottom:18px;">
+      <label class="cm-label">Description</label>
+      <textarea id="extCfDescription" class="cm-input-text" rows="3" placeholder="Briefly describe what this field captures…" oninput="extCfOnDescInput()" style="resize:vertical;min-height:72px;line-height:1.5"></textarea>
+      <div class="cm-help" style="display:flex;justify-content:space-between;">
+        <span>What this consent field represents.</span>
+        <span id="extCfDescCount" style="color:var(--x-muted);font-variant-numeric:tabular-nums">0 / 250 words</span>
+      </div>
+    </div>
+    <div class="cm-field" style="margin-bottom:18px;">
+      <label class="cm-label">Field Type</label>
+      <div class="cf-type-fixed">
+        <span class="cf-type-fixed-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+        <span class="cf-type-fixed-label">Text Box</span>
+        <span class="cf-type-fixed-note">Only field type currently supported</span>
+      </div>
+    </div>
+    <div class="cm-field" style="margin-bottom:18px;">
+      <label class="cm-label">Data Validation <span class="cf-req">*</span></label>
+      <div class="cf-dv-grid" id="extCfValidationGrid"></div>
+    </div>
+    <div class="cm-field">
+      <div class="cf-inline-switch">
+        <span class="cm-label" style="margin:0;">Field contains sensitive data?</span>
+        <label class="ea-toggle"><input type="checkbox" id="extCfSensitive"><span class="ea-tg-track"></span></label>
+      </div>
+      <div class="cm-help">DPDP Act 2023 &mdash; flag any field that itself carries personal or sensitive data.</div>
+    </div>
+  </div>
+  <div class="cf-drawer-ft">
+    <button type="button" class="cf-btn-ghost" onclick="extCfCloseForm()">Cancel</button>
+    <button type="button" class="cf-btn-primary" id="extCfSubmitBtn" onclick="extCfSubmit()">Create field</button>
+  </div>
+</div>
+
+<!-- Processing Logic — Configure Logic drawer (body-level for z-index) -->
+<div id="clOverlay" class="cf-overlay" onclick="cmCloseLogicDrawer()"></div>
+<div id="clDrawer" class="cf-drawer">
+  <div class="cf-drawer-hd">
+    <div class="cf-drawer-title" id="clDrawerTitle">Configure Logic</div>
+    <button type="button" class="cf-drawer-close" onclick="cmCloseLogicDrawer()">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="cf-drawer-body">
+    <div id="clErr" class="cf-err" style="display:none;"></div>
+    <div id="clRowsWrap"></div>
+  </div>
+  <div class="cf-drawer-ft">
+    <button type="button" class="cf-btn-ghost" onclick="cmCloseLogicDrawer()">Cancel</button>
+    <button type="button" class="cf-btn-primary" onclick="cmSaveLogicRows()">Save</button>
+  </div>
+</div>
+
+<!-- Shared per-channel Templates multi-select panel (Processing Logic) -->
+<div id="clTemplateDD" class="cm-msel-panel" style="display:none;"></div>
+<!-- Shared instance-picker panel (Processing Logic) -->
+<div id="clInstanceDD" class="cm-msel-panel" style="display:none;"></div>
+
 </body>
 </html>

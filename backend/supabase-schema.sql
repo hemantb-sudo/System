@@ -223,6 +223,18 @@ CREATE TABLE IF NOT EXISTS redacto_consent_events (
   received_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- ── Consent Management — Processing Logic rules ──────────────────────────────
+CREATE TABLE IF NOT EXISTS consent_logic_rules (
+  id         TEXT PRIMARY KEY,
+  field_key  TEXT NOT NULL,
+  operator   TEXT NOT NULL,
+  value      TEXT NOT NULL DEFAULT '',
+  active     BOOLEAN NOT NULL DEFAULT true,
+  scope      JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ── Seed pools ────────────────────────────────────────────────────────────────
 INSERT INTO mets_pools (pool, label, total) VALUES
   ('unallocated',   'Unallocated',   0),

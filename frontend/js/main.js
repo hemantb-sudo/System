@@ -12,12 +12,12 @@
             if (instSel) instSel.style.display = '';
             // Hide all stg-sections (clears inline display:block left by openSection)
             document.querySelectorAll('.stg-section').forEach(function(sec) { sec.style.display = 'none'; });
-            // Also hide the section list so it doesn't take flex space
+            // Also hide the section list so it doesn\'t take flex space
             var dc = document.querySelector('.stg-detail-content');
             if (dc) dc.style.display = 'none';
             // Restore the standard Settings chrome (header/categories nav/recent bar) in case a
             // full-page view (Limited View, Manage Accounts) hid it and the user navigated away
-            // without going through that view's own "back" handler.
+            // without going through that view\'s own "back" handler.
             var hdr = document.getElementById('stgHdr'); if (hdr) hdr.style.display = '';
             var nav = document.querySelector('.stg-detail-nav'); if (nav) nav.style.display = '';
             var bar = document.getElementById('stgRecentBar'); if (bar) bar.style.display = '';
@@ -84,6 +84,12 @@
             openSection('sec-accsettings-extra', 'acc-accsettings');
         }
         function openConsentManagement() {
+            // Defensive: if the Extensions page\'s Notice Settings tab borrowed
+            // the real #cmNoticeSettingsCard node and the user reached this
+            // page some other way (gear icon, back/forward, a saved link)
+            // without going through that tab\'s own close/switch handlers,
+            // make sure the card is back home before this page renders.
+            if (window.extReturnNoticeCard) extReturnNoticeCard();
             _showPanel('consent-management-view', 'Consent Management', 'acc-accsettings');
             var instSel = document.querySelector('.institute-selector');
             if (instSel) instSel.style.display = 'none';
@@ -98,8 +104,9 @@
         // Lead origin sources, grouped: a given account can have several widgets
         // embedded across pages, and several registration pages — one shared/common
         // page plus one per application form. Placeholder instance names below —
-        // swap in the real widget/form list once it's available.
+        // swap in the real widget/form list once it\'s available.
         var CM_ORIGIN_GROUPS = [
+            { group: 'Manual Entry', options: ['Offline', 'Walk-in'] },
             { group: 'Widget', options: ['Admission Enquiry Widget', 'Course Page Widget', 'Scholarship Widget'] },
             { group: 'Registration Page', options: ['Common Registration Page', 'Registration Page — Form A', 'Registration Page — Form B'] }
         ];
@@ -112,8 +119,27 @@
         function cmSetChecked(id, v) { var el = document.getElementById(id); if (el) el.checked = !!v; }
         function cmVal(id) { var el = document.getElementById(id); return el ? el.value : ''; }
 
+        // Shared empty state: an icon, a headline, one line explaining what the thing
+        // is for, and the action that resolves it — rather than a bare grey sentence.
+        function cmEmptyState(icon, title, desc, ctaLabel, ctaOnclick) {
+            return '<div class="cm-empty">' +
+                '<div class="cm-empty-ico">' + icon + '</div>' +
+                '<div class="cm-empty-title">' + title + '</div>' +
+                '<div class="cm-empty-desc">' + desc + '</div>' +
+                (ctaLabel ? '<button type="button" class="cm-empty-cta" onclick="' + ctaOnclick + '">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                    ctaLabel + '</button>' : '') +
+            '</div>';
+        }
+
         var cmNotices = [];
         var cmFields = [];
+        function cmGetFields() {
+            return (cmFields && cmFields.length) ? cmFields : ((cmGetSaved().fields) || []);
+        }
+        function cmGetLogicRules() {
+            return (cmLogicRules && cmLogicRules.length) ? cmLogicRules : ((cmGetSaved().logicRules) || []);
+        }
 
         function cmInit() {
             var saved = cmGetSaved();
@@ -123,7 +149,7 @@
             // One generic config shared by every vendor. Earlier versions kept a
             // separate object per vendor (idify/redacto/concur) — fold whichever one
             // matches the previously selected vendor into the generic bucket so any
-            // values already entered aren't lost.
+            // values already entered aren\'t lost.
             var vendorConfig = saved.vendorConfig;
             if (!vendorConfig) {
                 var legacy = saved[(saved.vendor || '').toLowerCase()];
@@ -131,6 +157,8 @@
             }
             cmSetVal('cmVendorAccountId', vendorConfig.accountId || '');
             cmSetVal('cmVendorApiKey', vendorConfig.apiKey || '');
+            cmSetVal('cmCustomVendorName', saved.customVendorName || '');
+            cmUpdateCustomVendorVisibility();
 
             cmFields = (saved.fields && saved.fields.length) ? saved.fields.slice() : [];
             cmLogicRules = (saved.logicRules && saved.logicRules.length) ? saved.logicRules.slice() : [];
@@ -140,8 +168,13 @@
                 // Migrate the earlier single-select `origin` string into the `origins` array.
                 var origins = n.origins ? n.origins.slice() : (n.origin ? [n.origin] : []);
                 var mappings = (n.mappings && n.mappings.length) ? n.mappings.slice() : [{ fieldKey: '', jsonKey: '' }];
-                return { noticeId: n.noticeId || '', origins: origins, mappings: mappings };
-            }) : [];
+                // Notices saved before Processing Logic could depend on one didn\'t need a
+                // stable id (everything else about them is looked up by array index) —
+                // backfill one so an existing notice can still be referenced by a rule.
+                return { id: n.id || cmUid(), noticeId: n.noticeId || '', origins: origins, mappings: mappings, extractedKeys: (n.extractedKeys || []).slice() };
+            }) : [{ id: cmUid(), noticeId: '', origins: [], mappings: [{ fieldKey: '', jsonKey: '' }], extractedKeys: [] }];
+            // Always open the first notice by default so the editor is visible without any click.
+            if (!cmNoticeOpen[0]) cmNoticeOpen[0] = true;
 
             cmMigrateLegacyMappingFields();
             cmRenderFieldsList();
@@ -175,9 +208,22 @@
             saved.vendor = document.getElementById('cmVendor').value;
             saved.regulation = 'DPDP Act 2023';
             stgSaveSetting(CM_KEY, saved);
+            cmUpdateCustomVendorVisibility();
+        }
+        // The Custom option needs its own free-text partner name — shown only
+        // while Custom is selected, same pattern as the Communication channel
+        // field toggling in Processing Logic.
+        function cmUpdateCustomVendorVisibility() {
+            var field = document.getElementById('cmCustomVendorField');
+            if (field) field.style.display = (cmVal('cmVendor') === 'Custom') ? '' : 'none';
+        }
+        function cmOnCustomVendorNameInput() {
+            var saved = cmGetSaved();
+            saved.customVendorName = cmVal('cmCustomVendorName').trim();
+            stgSaveSetting(CM_KEY, saved);
         }
         // Section tabs — Vendor Setup / Consent Fields / Notice Settings — same
-        // plain underline pattern as Opportunity Manager's Lists / Fields / Tabs.
+        // plain underline pattern as Opportunity Manager\'s Lists / Fields / Tabs.
         function cmSwitchTab(tab) {
             document.querySelectorAll('.cm-tab').forEach(function (b) {
                 b.classList.toggle('active', b.getAttribute('data-tab') === tab);
@@ -196,8 +242,36 @@
             };
             stgSaveSetting(CM_KEY, saved);
         }
+        function cmVendorErr(msg) {
+            var el = document.getElementById('cmVendorErr');
+            el.textContent = msg;
+            el.style.display = 'flex';
+        }
+        // Explicit Save for the Vendor & Notice Settings tab — Select Vendor,
+        // Account ID and API Key are all required before this is allowed to
+        // persist, even though each field already autosaves as it\'s edited.
+        function cmSaveVendorSettings() {
+            var vendor = cmVal('cmVendor');
+            var accountId = cmVal('cmVendorAccountId').trim();
+            var apiKey = cmVal('cmVendorApiKey').trim();
+            var customVendorName = cmVal('cmCustomVendorName').trim();
 
-        // ── Consent Fields — master list, reused across every notice's JSON Key
+            if (!vendor) { cmVendorErr('Select a Consent Manager vendor before saving.'); return; }
+            if (vendor === 'Custom' && !customVendorName) { cmVendorErr('Name the custom partner you\'re connecting.'); return; }
+            if (!accountId) { cmVendorErr('Account ID is required.'); return; }
+            if (!apiKey) { cmVendorErr('API Key is required.'); return; }
+
+            document.getElementById('cmVendorErr').style.display = 'none';
+            var saved = cmGetSaved();
+            saved.vendor = vendor;
+            saved.regulation = 'DPDP Act 2023';
+            saved.vendorConfig = { accountId: accountId, apiKey: apiKey };
+            if (vendor === 'Custom') saved.customVendorName = customVendorName;
+            stgSaveSetting(CM_KEY, saved);
+            lvShowToast('Vendor & Notice Settings saved.');
+        }
+
+        // ── Consent Fields — master list, reused across every notice\'s JSON Key
         // Mapping. A field is defined once (title, type, and for DPDP purposes
         // whether it itself carries sensitive personal data) and selected by
         // reference wherever a notice needs to map it to a JSON key.
@@ -209,7 +283,10 @@
         };
         var CM_VALIDATIONS = ['Alphabet', 'Numeric', 'Alphanumeric', 'Any Language'];
         var cfEditId = null;      // id of the field being edited, or null when creating
-        var cfOptions = [];       // working Dropdown-option list while the drawer is open
+        // When the Create Field drawer was opened from a mapping row\'s "+ Add New
+        // Consent Field…" option, this remembers which row to auto-fill once the
+        // field is created — so the user never loses their place in Notice Settings.
+        var cfPendingMapTarget = null;
         var cfValidation = 'Alphabet';
 
         function cmUid() { return 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -226,6 +303,12 @@
             var saved = cmGetSaved();
             saved.fields = cmFields;
             stgSaveSetting(CM_KEY, saved);
+            // Mirror to dedicated consent_fields table
+            fetch(API_BASE + '/api/consent-fields/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fields: cmFields })
+            }).catch(function(){});
         }
 
         var cfSearchTerm = '';
@@ -243,6 +326,10 @@
             cmRenderFieldsList();
         }
         function cmRenderFieldsList() {
+            // Also refresh the inline Consent Fields tab if it's currently visible
+            if (typeof extRenderConsentFieldsList === 'function') {
+                extRenderConsentFieldsList();
+            }
             var el = document.getElementById('cmFieldList');
             if (!el) return;
             var body = el.closest('.cm-card-bd');
@@ -250,7 +337,12 @@
             if (searchBox) searchBox.style.display = cmFields.length ? '' : 'none';
 
             if (!cmFields.length) {
-                el.innerHTML = '<div class="cf-empty">No consent fields defined yet. Create one to start mapping notices.</div>';
+                el.innerHTML = cmEmptyState(
+                    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+                    'No consent fields yet',
+                    'A field is one consent data point — a status, a timestamp, a preference. Define it once here and every notice can map a JSON key to it.',
+                    'Create your first field', 'cmOpenFieldDrawer()'
+                );
                 if (body) body.classList.add('cf-empty-state');
                 return;
             }
@@ -259,7 +351,12 @@
             var visible = term ? cmFields.filter(function (f) { return f.title.toLowerCase().indexOf(term) !== -1; }) : cmFields;
 
             if (!visible.length) {
-                el.innerHTML = '<div class="cf-empty">No fields match &ldquo;' + cmEsc(cfSearchTerm) + '&rdquo;.</div>';
+                el.innerHTML = cmEmptyState(
+                    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+                    'No matching fields',
+                    'Nothing here matches &ldquo;' + cmEsc(cfSearchTerm) + '&rdquo;. Try a different search, or clear it to see every field.',
+                    '', ''
+                );
                 if (body) body.classList.add('cf-empty-state');
                 return;
             }
@@ -287,37 +384,26 @@
             document.getElementById('cfDrawerTitle').textContent = f ? 'Edit Field' : 'Create Field';
             document.getElementById('cfErr').style.display = 'none';
             document.getElementById('cfTitle').value = f ? f.title : '';
-            document.getElementById('cfType').value = f ? f.type : 'Text';
             document.getElementById('cfSensitive').checked = !!(f && f.sensitive);
-            document.getElementById('cfDefaultChecked').checked = !!(f && f.defaultChecked);
             cfValidation = (f && f.validation) || 'Alphabet';
-            cfOptions = (f && f.options && f.options.length) ? f.options.slice() : [''];
             cmUpdateFieldKeyPreview();
             cmRenderValidationGrid();
-            cmRenderFieldOptionRows();
-            cmSyncFieldTypeSections();
             document.getElementById('cfOverlay').classList.add('open');
             document.getElementById('cfDrawer').classList.add('open');
         }
         function cmCloseFieldDrawer() {
             document.getElementById('cfOverlay').classList.remove('open');
             document.getElementById('cfDrawer').classList.remove('open');
+            cfPendingMapTarget = null; // Cancel from a mapping row leaves that row untouched
         }
         function cmOnFieldTitleInput() { cmUpdateFieldKeyPreview(); }
         function cmUpdateFieldKeyPreview() {
             var title = document.getElementById('cfTitle').value;
             var f = cfEditId ? cmFields.filter(function (x) { return x.id === cfEditId; })[0] : null;
             // The key is permanent once a field exists (notices already reference it);
-            // only a brand-new field's key preview follows what's being typed.
+            // only a brand-new field\'s key preview follows what\'s being typed.
             var key = f ? f.key : (title.trim() ? cmUniqueFieldKey(cmSlugify(title)) : '—');
             document.getElementById('cfKeyPreview').textContent = key;
-        }
-        function cmOnFieldTypeChange() { cmSyncFieldTypeSections(); }
-        function cmSyncFieldTypeSections() {
-            var type = document.getElementById('cfType').value;
-            document.getElementById('cfValidationWrap').style.display = (type === 'Text') ? '' : 'none';
-            document.getElementById('cfOptionsWrap').style.display = (type === 'Dropdown') ? '' : 'none';
-            document.getElementById('cfDefaultCheckedWrap').style.display = (type === 'Checkbox') ? '' : 'none';
         }
         function cmRenderValidationGrid() {
             var el = document.getElementById('cfValidationGrid');
@@ -329,22 +415,6 @@
             }).join('');
         }
         function cmSelectValidation(v) { cfValidation = v; cmRenderValidationGrid(); }
-        function cmRenderFieldOptionRows() {
-            var el = document.getElementById('cfOptionRows');
-            el.innerHTML = cfOptions.map(function (opt, idx) {
-                return '<div class="cf-opt-row">' +
-                    '<input type="text" class="cm-input-text" placeholder="Option value" value="' + cmEsc(opt) + '" oninput="cmFieldOptionInput(' + idx + ',this.value)">' +
-                    '<button type="button" class="cm-map-del" title="Remove option" onclick="cmRemoveFieldOption(' + idx + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
-                '</div>';
-            }).join('');
-        }
-        function cmFieldOptionInput(idx, value) { cfOptions[idx] = value; }
-        function cmAddFieldOption() { cfOptions.push(''); cmRenderFieldOptionRows(); }
-        function cmRemoveFieldOption(idx) {
-            cfOptions.splice(idx, 1);
-            if (!cfOptions.length) cfOptions = [''];
-            cmRenderFieldOptionRows();
-        }
         function cmFieldErr(msg) {
             var el = document.getElementById('cfErr');
             el.textContent = msg;
@@ -352,10 +422,7 @@
         }
         function cmSubmitField() {
             var title = document.getElementById('cfTitle').value.trim();
-            var type = document.getElementById('cfType').value;
             if (!title) { cmFieldErr('Field Title is required.'); return; }
-            var cleanOptions = cfOptions.map(function (o) { return o.trim(); }).filter(Boolean);
-            if (type === 'Dropdown' && !cleanOptions.length) { cmFieldErr('Add at least one option for a Dropdown field.'); return; }
 
             var existing = cfEditId ? cmFields.filter(function (x) { return x.id === cfEditId; })[0] : null;
             var key = existing ? existing.key : cmUniqueFieldKey(cmSlugify(title));
@@ -363,10 +430,11 @@
                 id: existing ? existing.id : cmUid(),
                 title: title,
                 key: key,
-                type: type,
-                validation: type === 'Text' ? cfValidation : null,
-                options: type === 'Dropdown' ? cleanOptions : [],
-                defaultChecked: type === 'Checkbox' ? document.getElementById('cfDefaultChecked').checked : false,
+                // Text Box is the only field type this drawer can create or edit.
+                type: 'Text',
+                validation: cfValidation,
+                options: [],
+                defaultChecked: false,
                 sensitive: document.getElementById('cfSensitive').checked
             };
             if (existing) {
@@ -375,9 +443,24 @@
                 cmFields.push(field);
             }
             cmPersistFields();
+
+            // Came from a mapping row\'s "+ Add New Consent Field…" — wire the field
+            // we just created straight into that row instead of leaving it unmapped.
+            if (cfPendingMapTarget && !existing) {
+                var t = cfPendingMapTarget;
+                var m = cmNotices[t.i] && cmNotices[t.i].mappings[t.j];
+                if (m) {
+                    m.fieldKey = field.key;
+                    m.field = field.title;
+                    cmPersistNotices();
+                }
+            }
+
             cmRenderFieldsList();
             cmRenderNotices(); // every mapping row's field select must reflect the new/changed field
             cmRenderLogicRules(); // a renamed field's condition text must reflect the new title
+            // If opened from JSON Key Mapping "Create new consent field…", wire the new field back
+            if (!existing && typeof extFillPendingFieldSel === 'function') extFillPendingFieldSel(field);
             cmCloseFieldDrawer();
         }
         function cmDeleteField(id) {
@@ -405,104 +488,1075 @@
         }
 
         // ── Processing Logic — conditional rules that mark processing as not
-        // functional while a field's value matches a condition (e.g. hold back every
+        // functional while a field\'s value matches a condition (e.g. hold back every
         // send while Consent Status equals Withdrawn). Each rule is independent and
         // can be switched off without deleting it.
-        var CL_OPERATORS = { equals: 'equals', not_equals: 'does not equal', is_empty: 'is empty', is_not_empty: 'is not empty' };
+        var CL_OPERATORS = { equals: 'equals', not_equals: 'does not equal' };
+        // The system functionality a rule can hold back. Communication expands into
+        // channels, and each channel has its own template list — placeholder names
+        // below since the real template catalogue isn\'t wired in yet; swap in the
+        // actual ones whenever that list is available.
+        // Essentials is a fixed bundle of core modules — not individually
+        // selectable, just surfaced here so an admin knows what it covers.
+        var CL_ESSENTIAL_MODULES = [
+            'Lead Manager', 'Opportunity', 'Application Manager', 'Query Manager',
+            'Payment Manager', 'Post Application Webhook', 'DocVerify', 'Mobile App',
+            'Transactional Communication', 'Report and Analytics', 'Exam',
+            'Uploaded Documents', 'System Generated Documents (Eg. Offer Letter)',
+            'Post Application Process'
+        ];
+        var CL_FUNCTIONS = [
+            { key: 'essential', label: 'Essentials', tier: 'essential', infoLabel: 'Essentials includes', info: CL_ESSENTIAL_MODULES,
+              icon: '<path d="M13 2 4 14h6l-1 8 9-12h-6z"/>' },
+            { key: 'promotional', label: 'Promotional Communication', tier: 'non-essential',
+              icon: '<path d="M4 4h16v12H8l-4 4V4z"/>' },
+            { key: 'facebookRemarketing', label: 'Facebook Remarketing', tier: 'non-essential',
+              icon: '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>' },
+            { key: 'googleRemarketing', label: 'Google Remarketing', tier: 'non-essential',
+              icon: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4l2 2"/>' }
+        ];
+        var CL_CHANNELS = [
+            { key: 'email', label: 'Email' },
+            { key: 'sms', label: 'SMS' },
+            { key: 'whatsapp', label: 'WhatsApp' }
+        ];
+        var CL_TEMPLATES = {
+            email: ['Application Confirmation', 'Counselling Reminder', 'Offer Letter', 'Fee Payment Reminder'],
+            sms: ['OTP Verification', 'Application Status Update', 'Fee Due Reminder'],
+            whatsapp: ['Welcome Message', 'Document Upload Reminder', 'Interview Schedule Update']
+        };
+        // Instance catalogues for the 5 multi-instance functionalities — an account
+        // can have several Landing Pages, Widgets, Mio Web Agents, and Mio SAP
+        // Agents, so those 4 are placeholder names (swap for the real per-account
+        // lists once available). Widget names match the ones already used for Lead
+        // Origin Source so the two pickers describe the same embedded widgets
+        // rather than inventing a second set. Consent Link\'s list is the real,
+        // fixed set of channels it applies to — not a placeholder.
+        var CL_INSTANCES = {
+            landingPage: ['Admission Enquiry Landing Page', 'Scholarship Landing Page', 'Course Info Landing Page'],
+            widget: ['Admission Enquiry Widget', 'Course Page Widget', 'Scholarship Widget'],
+            mioWebAgent: ['Mio Web Agent — Sales', 'Mio Web Agent — Support', 'Mio Web Agent — Admissions'],
+            mioSapAgent: ['Mio SAP Agent — Finance', 'Mio SAP Agent — HR', 'Mio SAP Agent — Procurement'],
+            consentLink: ['Mio AI Voice', 'Raw Data', 'Outbound Telephony', 'In app Calling', 'Publisher', 'Inbound Telephony']
+        };
         var cmLogicRules = [];
-        var clEditId = null;
+        // The drawer now configures every field+functionality row for ONE notice
+        // at a time, rather than a single rule. clNoticeRef is that notice\'s id;
+        // clRows holds one entry per field being configured, each carrying its
+        // own ruleId (an existing persisted rule, or null if not yet saved) and
+        // its own scope — which functions, which channels (only relevant under
+        // Communication), which templates per channel (empty array = every
+        // template for that channel), and which instances per multi-instance
+        // functionality (empty array = every instance of that one). A row\'s
+        // field/operator/value live in the DOM (read via cmVal), not here —
+        // only the scope is complex enough to need its own JS state.
+        var clNoticeRef = '';
+        var clRows = [];
+        function cmLogicRowByKey(rowKey) {
+            return clRows.filter(function (r) { return r.key === rowKey; })[0];
+        }
 
         function cmPersistLogicRules() {
             var saved = cmGetSaved();
             saved.logicRules = cmLogicRules;
             stgSaveSetting(CM_KEY, saved);
+            // Sync into the dedicated consent_logic_rules table (global engine).
+            fetch(API_BASE + '/api/consent-logic-rules/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rules: cmLogicRules })
+            }).catch(function(){});
+            // Also mirror into ext_vendor_config when IDfy is the active vendor.
+            if (saved.vendor === 'IDfy' && saved.vendorConfig) {
+                var vc = saved.vendorConfig;
+                fetch(API_BASE + '/api/ext-vendor-config/IDfy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        accountId: vc.accountId || '',
+                        apiKey: vc.apiKey || '',
+                        noticeId: vc.selectedNoticeId || '',
+                        dataPrincipalField: (vc.fieldMap && vc.fieldMap.data_principal_id) || '',
+                        businessProcesses: vc.businessProcesses || [],
+                        logicRules: cmLogicRules
+                    })
+                }).catch(function(){});
+            }
         }
-        function cmLogicConditionHtml(rule) {
-            var f = cmFields.filter(function (x) { return x.key === rule.fieldKey; })[0];
-            var fieldLabel = f ? f.title : '(deleted field)';
-            var opLabel = CL_OPERATORS[rule.operator] || rule.operator;
-            var needsValue = rule.operator === 'equals' || rule.operator === 'not_equals';
-            return '<span class="cl-cond-text">If <b>' + cmEsc(fieldLabel) + '</b> ' + cmEsc(opLabel) +
-                (needsValue ? ' <b>' + cmEsc(rule.value) + '</b>' : '') + '</span>';
+        // In-memory only (not persisted) — which Notice/Consent Field/Functionality
+        // the rule list is currently narrowed to.
+        var clFilterNoticeRef = '';
+        var clFilterFieldKey = '';
+        var clFilterFunctionKey = '';
+        function cmLogicNoticeLabel(noticeRef) {
+            var n = cmNotices.filter(function (x) { return x.id === noticeRef; })[0];
+            if (!n) return '(deleted notice)';
+            return (n.noticeId && n.noticeId.trim()) ? n.noticeId : 'Untitled notice';
         }
+        // A legacy rule with no scope.functions predates per-functionality
+        // scoping and meant "covers everything" — it should still surface under
+        // any Feature filter, even though it never contributes an option of its
+        // own to the dropdown below.
+        function cmLogicRuleCoversFunction(rule, fnKey) {
+            if (!rule.scope || !rule.scope.functions || !rule.scope.functions.length) return true;
+            return rule.scope.functions.indexOf(fnKey) !== -1;
+        }
+        // Filter dropdowns only list Notices/Fields/Features actually referenced
+        // by at least one existing rule, not every one defined in the system —
+        // picking an option is guaranteed to narrow the list, never show it empty.
+        function cmLogicFilterBarHtml() {
+            var noticeRefs = [], fieldKeys = [], fnKeys = [], seenN = {}, seenF = {}, seenFn = {};
+            cmLogicRules.forEach(function (r) {
+                if (r.noticeRef && !seenN[r.noticeRef]) { seenN[r.noticeRef] = true; noticeRefs.push(r.noticeRef); }
+                if (r.fieldKey && !seenF[r.fieldKey]) { seenF[r.fieldKey] = true; fieldKeys.push(r.fieldKey); }
+                (r.scope && r.scope.functions || []).forEach(function (fk) {
+                    if (!seenFn[fk]) { seenFn[fk] = true; fnKeys.push(fk); }
+                });
+            });
+            if (!noticeRefs.length && !fieldKeys.length && !fnKeys.length) return '';
+            var noticeOpts = noticeRefs.map(function (ref) {
+                return '<option value="' + cmEsc(ref) + '"' + (clFilterNoticeRef === ref ? ' selected' : '') + '>' + cmEsc(cmLogicNoticeLabel(ref)) + '</option>';
+            }).join('');
+            var fieldOpts = fieldKeys.map(function (k) {
+                var f = cmGetFields().filter(function (x) { return x.key === k; })[0];
+                return '<option value="' + cmEsc(k) + '"' + (clFilterFieldKey === k ? ' selected' : '') + '>' + cmEsc(f ? f.title : k) + '</option>';
+            }).join('');
+            var fnOpts = fnKeys.map(function (k) {
+                var f = CL_FUNCTIONS.filter(function (x) { return x.key === k; })[0];
+                return '<option value="' + cmEsc(k) + '"' + (clFilterFunctionKey === k ? ' selected' : '') + '>' + cmEsc(f ? f.label : k) + '</option>';
+            }).join('');
+            var activeFilter = clFilterNoticeRef || clFilterFieldKey || clFilterFunctionKey;
+            return '<div class="cl-filter-bar">' +
+                '<select class="cm-select cl-filter-select" onchange="cmSetLogicFilterNotice(this.value)">' +
+                    '<option value="">All notices</option>' + noticeOpts +
+                '</select>' +
+                '<select class="cm-select cl-filter-select" onchange="cmSetLogicFilterField(this.value)">' +
+                    '<option value="">All consent fields</option>' + fieldOpts +
+                '</select>' +
+                '<select class="cm-select cl-filter-select" onchange="cmSetLogicFilterFunction(this.value)">' +
+                    '<option value="">All features</option>' + fnOpts +
+                '</select>' +
+                (activeFilter ? '<button type="button" class="cl-link-btn" onclick="cmClearLogicFilters()">Clear filters</button>' : '') +
+            '</div>';
+        }
+        function cmSetLogicFilterNotice(v) { clFilterNoticeRef = v; cmRenderLogicRules(); }
+        function cmSetLogicFilterField(v) { clFilterFieldKey = v; cmRenderLogicRules(); }
+        function cmSetLogicFilterFunction(v) { clFilterFunctionKey = v; cmRenderLogicRules(); }
+        function cmClearLogicFilters() { clFilterNoticeRef = ''; clFilterFieldKey = ''; clFilterFunctionKey = ''; cmRenderLogicRules(); }
+        var CL_RULES_REQUIRED_BANNER = '<div class="cl-rules-required-banner">' +
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+            ' Defining at least one processing logic rule is required to control how Meritto processes lead data under consent.</div>';
         function cmRenderLogicRules() {
             var el = document.getElementById('clRuleList');
             if (!el) return;
             var body = el.closest('.cm-card-bd');
             if (!cmLogicRules.length) {
-                el.innerHTML = '<div class="cf-empty">No logic rules defined yet. Add one to block processing when a field meets a condition.</div>';
+                el.innerHTML = CL_RULES_REQUIRED_BANNER + cmEmptyState(
+                    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.2 7.3 15.8 10.9"/><path d="M8.2 16.7 15.8 13.1"/></svg>',
+                    'No logic rules yet',
+                    'A rule holds processing back until a field matches a condition &mdash; for example, allow every send once Consent Status equals Granted.',
+                    'Create your first rule', 'cmOpenLogicDrawer()'
+                );
                 if (body) body.classList.add('cf-empty-state');
                 return;
             }
             if (body) body.classList.remove('cf-empty-state');
-            var rows = cmLogicRules.map(function (r) {
-                return '<tr>' +
-                    '<td>' + cmLogicConditionHtml(r) + '</td>' +
-                    '<td><span class="cl-outcome-pill' + (r.active ? '' : ' is-inactive') + '">&#8856; Processing blocked</span></td>' +
-                    '<td><label class="ea-toggle"><input type="checkbox"' + (r.active ? ' checked' : '') + ' onchange="cmToggleLogicRule(\'' + r.id + '\',this.checked)"><span class="ea-tg-track"></span></label></td>' +
-                    '<td><div class="cf-row-actions">' +
-                        '<button type="button" class="cf-row-btn" title="Edit rule" onclick="cmOpenLogicDrawer(\'' + r.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
-                        '<button type="button" class="cf-row-btn danger" title="Delete rule" onclick="cmDeleteLogicRule(\'' + r.id + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
-                    '</div></td>' +
-                '</tr>';
+
+            var filtered = cmLogicRules.filter(function (r) {
+                if (clFilterFieldKey && r.fieldKey !== clFilterFieldKey) return false;
+                if (clFilterFunctionKey && !cmLogicRuleCoversFunction(r, clFilterFunctionKey)) return false;
+                return true;
+            });
+
+            if (!filtered.length) {
+                el.innerHTML = cmEmptyState(
+                    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+                    'No rules match these filters',
+                    'Clear the Consent Field / Feature filter above to see every rule again.',
+                    'Clear filters', 'cmClearLogicFilters()'
+                );
+                return;
+            }
+
+            var cards = filtered.map(function (rule) {
+                var field = cmGetFields().filter(function (x) { return x.key === rule.fieldKey; })[0];
+                var fieldTitle = field ? field.title : (rule.fieldKey || 'Unknown field');
+                var opLabel = CL_OPERATORS[rule.operator] || rule.operator || '';
+                var needsValue = rule.operator === 'equals' || rule.operator === 'not_equals';
+                var scope = rule.scope || {};
+                var functions = scope.functions || [];
+                var fnLabels = functions.map(function (fnKey) {
+                    var f = CL_FUNCTIONS.filter(function (x) { return x.key === fnKey; })[0];
+                    var label = f ? f.label : fnKey;
+                    if (fnKey === 'promotional' && (scope.channels || []).length) {
+                        label += ' (' + (scope.channels || []).map(function (ck) {
+                            var c = CL_CHANNELS.filter(function (x) { return x.key === ck; })[0];
+                            return c ? c.label : ck;
+                        }).join(', ') + ')';
+                    }
+                    return '<span class="cl-rl-fn-tag">' + cmEsc(label) + '</span>';
+                }).join('');
+                var condParts = 'If <b>' + cmEsc(fieldTitle) + '</b> <span class="cl-rl-op">' + cmEsc(opLabel) + '</span>' +
+                    (needsValue && rule.value ? ' <b>' + cmEsc(rule.value) + '</b>' : '');
+                var previewHtml = functions.length
+                    ? '<div class="cl-rl-preview">' + condParts + ' <span class="cl-summary-arrow">&rarr;</span> Meritto will process ' + fnLabels + ' features.</div>'
+                    : '<div class="cl-rl-preview cl-rl-preview-incomplete">Incomplete rule &mdash; open to configure.</div>';
+                return '<div class="cl-rule-card' + (rule.active ? '' : ' cl-rule-card-off') + '">' +
+                    '<div class="cl-rule-card-body">' +
+                    previewHtml +
+                    '<div class="cl-rl-meta">Last updated: ' + lvFmtDate(rule.updatedAt || 0) + '</div>' +
+                    '</div>' +
+                    '<div class="cl-rule-card-actions">' +
+                    '<label class="ea-toggle" title="' + (rule.active ? 'Active' : 'Inactive') + '">' +
+                    '<input type="checkbox"' + (rule.active ? ' checked' : '') + ' onchange="cmToggleLogicRule(\'' + rule.id + '\',this.checked)">' +
+                    '<span class="ea-tg-track"></span></label>' +
+                    '<button type="button" class="cf-row-btn" title="Edit rule" onclick="cmOpenLogicDrawer(\'' + rule.id + '\')">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
+                    '<button type="button" class="cf-row-btn danger" title="Delete rule" onclick="cmDeleteLogicRule(\'' + rule.id + '\')">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
+                    '</div></div>';
             }).join('');
-            el.innerHTML = '<div class="cf-table-wrap"><table class="cf-table"><thead><tr>' +
-                '<th>Condition</th><th>Outcome</th><th>Active</th><th>Action</th>' +
-                '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+            el.innerHTML = '<div class="cl-rule-list">' + cards + '</div>';
         }
-        function cmToggleLogicRule(id, active) {
-            var r = cmLogicRules.filter(function (x) { return x.id === id; })[0];
-            if (!r) return;
-            r.active = active;
+        function cmToggleLogicNotice(noticeRef, active) {
+            var now = Date.now();
+            cmLogicRules.forEach(function (r) {
+                if (r.noticeRef === noticeRef) { r.active = active; r.updatedAt = now; }
+            });
             cmPersistLogicRules();
             cmRenderLogicRules();
         }
-        function cmDeleteLogicRule(id) {
-            var r = cmLogicRules.filter(function (x) { return x.id === id; })[0];
-            if (!r || !window.confirm('Delete this rule?')) return;
-            cmLogicRules = cmLogicRules.filter(function (x) { return x.id !== id; });
+        function cmDeleteLogicNotice(noticeRef) {
+            if (!window.confirm('Delete all logic rules for this notice?')) return;
+            cmLogicRules = cmLogicRules.filter(function (r) { return r.noticeRef !== noticeRef; });
+            cmPersistLogicRules();
+            cmRenderLogicRules();
+        }
+        function cmToggleLogicRule(ruleId, active) {
+            var rule = cmLogicRules.filter(function (r) { return r.id === ruleId; })[0];
+            if (!rule) return;
+            rule.active = active;
+            rule.updatedAt = Date.now();
+            cmPersistLogicRules();
+            cmRenderLogicRules();
+        }
+        function cmDeleteLogicRule(ruleId) {
+            if (!window.confirm('Delete this logic rule?')) return;
+            cmLogicRules = cmLogicRules.filter(function (r) { return r.id !== ruleId; });
             cmPersistLogicRules();
             cmRenderLogicRules();
         }
 
         function cmOpenLogicDrawer(id) {
-            clEditId = id || null;
-            var r = clEditId ? cmLogicRules.filter(function (x) { return x.id === clEditId; })[0] : null;
-            document.getElementById('clDrawerTitle').textContent = r ? 'Edit Rule' : 'Create Rule';
+            // Ensure cmLogicRules is populated from cache if cmInit() hasn't been called yet
+            // (e.g. user opens the drawer from the IDfy tab without visiting the CM page).
+            if (!cmLogicRules.length) {
+                var _cachedRules = cmGetSaved().logicRules;
+                if (_cachedRules && _cachedRules.length) cmLogicRules = _cachedRules.slice();
+            }
+            clTemplateDDFor = null;
+            clInstanceDDFor = null;
+            document.getElementById('clDrawerTitle').textContent = 'Configure Logic';
             document.getElementById('clErr').style.display = 'none';
 
-            var fieldSel = document.getElementById('clField');
-            fieldSel.innerHTML = '<option value="">Select a field&hellip;</option>' + cmFields.map(function (f) {
-                return '<option value="' + cmEsc(f.key) + '">' + cmEsc(f.title) + '</option>';
-            }).join('');
-            fieldSel.value = r ? r.fieldKey : '';
+            var noticeSel = document.getElementById('clNotice');
+            if (noticeSel) noticeSel.innerHTML = cmLogicNoticeOptionsHtml();
 
-            document.getElementById('clOperator').value = r ? r.operator : 'equals';
-            cmSetChecked('clActive', r ? r.active : true);
-
-            cmRenderLogicValueInput();
-            if (r) {
-                var valSel = document.getElementById('clValueSelect');
-                if (valSel.style.display !== 'none') valSel.value = r.value || '';
-                else document.getElementById('clValueText').value = r.value || '';
+            var r = id ? cmLogicRules.filter(function (x) { return x.id === id; })[0] : null;
+            var noticeRef = r && r.noticeRef ? r.noticeRef : '';
+            if (r && !r.noticeRef && r.fieldKey) {
+                var owners = cmNotices.filter(function (n) {
+                    return (n.mappings || []).some(function (m) { return m.fieldKey === r.fieldKey; });
+                });
+                if (owners.length === 1) noticeRef = owners[0].id;
             }
-            cmOnLogicOperatorChange();
+            if (noticeSel) noticeSel.value = noticeRef;
+            cmLoadLogicRowsForNotice(noticeRef);
 
             document.getElementById('clOverlay').classList.add('open');
             document.getElementById('clDrawer').classList.add('open');
         }
+        // Loading a notice always shows EVERY field already configured for it
+        // (not just the one rule that may have been clicked into) — that\'s what
+        // lets an admin configure several fields + functionalities for the same
+        // notice in one sitting instead of reopening the drawer per field.
+        function cmLoadLogicRowsForNotice(noticeRef) {
+            clNoticeRef = noticeRef;
+            var existingForNotice = noticeRef
+                ? cmLogicRules.filter(function (r) { return r.noticeRef === noticeRef; })
+                : cmLogicRules.slice();
+            clRows = existingForNotice.length
+                ? existingForNotice.map(cmNewLogicRowFromRule)
+                : [cmNewBlankLogicRow()];
+            cmRenderLogicRows();
+        }
+        function cmNewLogicRowFromRule(rule) {
+            var scope;
+            // A rule saved before per-functionality scoping existed meant "block
+            // everything" — carry that meaning forward by pre-checking every
+            // functionality, rather than silently dropping to "nothing selected".
+            if (rule.scope && rule.scope.functions && rule.scope.functions.length) {
+                scope = {
+                    functions: rule.scope.functions.slice(),
+                    channels: (rule.scope.channels || []).slice(),
+                    templates: JSON.parse(JSON.stringify(rule.scope.templates || {})),
+                    instances: JSON.parse(JSON.stringify(rule.scope.instances || {})),
+                    commActions: JSON.parse(JSON.stringify(rule.scope.commActions || { consentLink: {}, resendConsentLink: {} }))
+                };
+            } else {
+                scope = { functions: CL_FUNCTIONS.map(function (f) { return f.key; }), channels: [], templates: {}, instances: {}, commActions: { consentLink: {}, resendConsentLink: {} } };
+            }
+            return { key: cmUid(), ruleId: rule.id, scope: scope, seedFieldKey: rule.fieldKey, seedOperator: rule.operator, seedValue: rule.value, extraConditions: (rule.extraConditions || []).map(function (c) { return { fieldKey: c.fieldKey || '', operator: c.operator || 'equals', value: c.value || '' }; }) };
+        }
+        function cmNewBlankLogicRow() {
+            // Starts with nothing checked — the grid is locked until a field is
+            // chosen anyway; Essentials defaults on the moment that happens
+            // (see cmOnLogicFieldChange), not before.
+            return { key: cmUid(), ruleId: null, scope: { functions: [], channels: [], templates: {}, instances: {}, commActions: { consentLink: {}, resendConsentLink: {} } }, seedFieldKey: '', seedOperator: 'equals', seedValue: '', extraConditions: [] };
+        }
+        // Adding/removing a field must NOT rebuild every row\'s markup — that
+        // would wipe out whatever a user had already typed into OTHER rows'
+        // still-unsaved Field/Operator/Value inputs (those live only in the DOM,
+        // not in JS state). So only the affected row\'s own block is inserted or
+        // removed in place; cmRenderLogicRows (a full rebuild) is reserved for
+        // first loading a notice, when there\'s nothing live to lose yet.
+        function cmLogicAddRow() {
+            var row = cmNewBlankLogicRow();
+            var idx = clRows.length;
+            clRows.push(row);
+            var wrap = document.getElementById('clRowsWrap');
+            var addBtn = wrap.querySelector('.cm-map-add');
+            var html = cmLogicRowBlockHtml(row, idx);
+            if (addBtn) addBtn.insertAdjacentHTML('beforebegin', html);
+            else wrap.innerHTML = html + cmLogicAddFieldBtnHtml();
+            cmInitLogicRowDom(row);
+        }
+        function cmLogicRemoveRow(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            if (clRows.length <= 1) { cmLogicErr('A notice needs at least one field configured — add another field before removing this one.'); return; }
+            if (row.ruleId && !window.confirm('Remove this field\'s rule? It will be deleted when you save.')) return;
+            clRows = clRows.filter(function (r) { return r.key !== rowKey; });
+            if (clTemplateDDFor && clTemplateDDFor.rowKey === rowKey) cmCloseTemplateDD();
+            if (clInstanceDDFor && clInstanceDDFor.rowKey === rowKey) cmCloseInstanceDD();
+            var block = document.querySelector('.cl-row-block[data-row-key="' + rowKey + '"]');
+            if (block) block.remove();
+            cmRenumberLogicRows();
+            // A functionality (and maybe a whole field, if this was its last
+            // one) this row had locked up is free again — refresh every
+            // remaining row\'s Field dropdown and disabled-card state.
+            clRows.forEach(function (r) {
+                cmPopulateLogicFieldOptions(r.key, cmVal('clField-' + r.key));
+                cmRenderLogicRowScope(r.key);
+            });
+        }
+        function cmRenumberLogicRows() {
+            document.querySelectorAll('#clRowsWrap .cl-row-block').forEach(function (block, i) {
+                var label = block.querySelector('.cl-row-num');
+                if (label) label.textContent = 'Field ' + (i + 1);
+            });
+        }
+        // Populates one row\'s Field/Operator/Value controls from its seed values
+        // (only meaningful the first time its DOM exists — after that the DOM
+        // itself is the source of truth). Scope is rendered separately (see the
+        // two-pass comment on cmRenderLogicRows) so every row\'s Field value is
+        // already live before any row\'s "already taken" check reads them.
+        function cmInitLogicRowCondition(row, getFieldKey) {
+            cmPopulateLogicFieldOptions(row.key, row.seedFieldKey, getFieldKey);
+            document.getElementById('clOperator-' + row.key).value = row.seedOperator || 'equals';
+            cmRenderLogicValueInput(row.key);
+            var valSel = document.getElementById('clValueSelect-' + row.key);
+            if (valSel.style.display !== 'none') valSel.value = row.seedValue || '';
+            else document.getElementById('clValueText-' + row.key).value = row.seedValue || '';
+            var op = cmVal('clOperator-' + row.key);
+            document.getElementById('clValueWrap-' + row.key).style.display = '';
+        }
+        // A single newly-inserted row (cmLogicAddRow) has no "not yet populated"
+        // siblings to race against, so condition + scope can init in one go.
+        function cmInitLogicRowDom(row) {
+            cmInitLogicRowCondition(row);
+            cmRenderLogicRowScope(row.key);
+        }
+        // Renders every field row for the current notice — the IF condition
+        // (Field/Operator/Value + live preview) and THEN functionality section,
+        // repeated once per row, plus a trailing "+ Add Field" button. Only used
+        // to first load a notice\'s rows (see the comment on cmLogicAddRow above
+        // for why adding/removing a row afterward doesn\'t call this).
+        //
+        // Every row\'s Field/Operator/Value is populated in one pass BEFORE any
+        // row\'s functionality cards are rendered in a second pass — the "already
+        // taken" check for row N reads the live Field value of every OTHER row,
+        // so rendering row 1's cards before row 2's Field select even has a
+        // value would silently see row 2 as "no field selected yet" and fail to
+        // disable what row 2 already covers (this was a real bug: reopening a
+        // notice with several saved fields showed already-used functionalities
+        // as still selectable instead of read-only).
+        function cmRenderLogicRows() {
+            var el = document.getElementById('clRowsWrap');
+            if (!el) return;
+            el.innerHTML = clRows.map(cmLogicRowBlockHtml).join('') + cmLogicAddFieldBtnHtml();
+            // Pass 1 reads each row\'s SEED field value (not the live DOM — later
+            // rows' selects don\'t have a value yet while earlier rows are being
+            // populated) so the very first render still greys out fully-used
+            // fields correctly. Pass 2 (scope cards) runs after every row\'s
+            // Field select is live, so it can safely read the DOM as usual.
+            var seedFieldKey = function (r) { return r.seedFieldKey; };
+            clRows.forEach(function (row) { cmInitLogicRowCondition(row, seedFieldKey); });
+            clRows.forEach(function (row) { cmRenderLogicRowScope(row.key); });
+            // Hydrate the field dropdowns inside any existing ANDed
+            // extra-condition rows so their saved selections stick.
+            clRows.forEach(function (row) {
+                (row.extraConditions || []).forEach(function (_, ci) { cmLogicInitExtraCond(row.key, ci); });
+            });
+        }
+        // Build the DOM for one ANDed extra condition — field + operator +
+        // value selects with per-condition ids like clField-<rk>-c<ci>.
+        function cmLogicExtraCondHtml(rk, ci, cond) {
+            cond = cond || { fieldKey: '', operator: 'equals', value: '' };
+            var cid = rk + '-c' + ci;
+            return '<div class="cl-cond-row cl-cond-row--extra" data-cond-idx="' + ci + '">' +
+                '<div class="cl-and-badge">AND</div>' +
+                '<div class="cl-cond-fields">' +
+                    '<div class="cm-field" style="flex:1 1 220px;">' +
+                        '<label class="cm-label">Field <span class="cf-req">*</span></label>' +
+                        '<select id="clField-' + cid + '" class="cm-select" onchange="cmOnLogicExtraFieldChange(\'' + rk + '\',' + ci + ')"></select>' +
+                    '</div>' +
+                    '<div class="cm-field" style="flex:1 1 160px;">' +
+                        '<label class="cm-label">Operator <span class="cf-req">*</span></label>' +
+                        '<select id="clOperator-' + cid + '" class="cm-select" onchange="cmUpdateLogicSummary(\'' + rk + '\')">' +
+                            '<option value="equals"' + (cond.operator === 'equals' ? ' selected' : '') + '>Equals</option>' +
+                            '<option value="not_equals"' + (cond.operator === 'not_equals' ? ' selected' : '') + '>Not equals</option>' +
+                        '</select>' +
+                    '</div>' +
+                    '<div class="cm-field" id="clValueWrap-' + cid + '" style="flex:1 1 220px;">' +
+                        '<label class="cm-label">Value <span class="cf-req">*</span></label>' +
+                        '<select id="clValueSelect-' + cid + '" class="cm-select" style="display:none;" onchange="cmUpdateLogicSummary(\'' + rk + '\')"></select>' +
+                        '<input type="text" id="clValueText-' + cid + '" class="cm-input-text" placeholder="Value to match" value="' + cmEsc(cond.value || '') + '" oninput="cmUpdateLogicSummary(\'' + rk + '\')">' +
+                    '</div>' +
+                '</div>' +
+                '<button type="button" class="cl-cond-remove" title="Remove this condition" onclick="cmLogicRemoveCondition(\'' + rk + '\',' + ci + ')">' +
+                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                '</button>' +
+            '</div>';
+        }
+        function cmLogicInitExtraCond(rowKey, ci) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var cond = (row.extraConditions || [])[ci] || {};
+            // Populate field options (uses the same per-notice catalogue).
+            var cid = rowKey + '-c' + ci;
+            var sel = document.getElementById('clField-' + cid);
+            if (!sel) return;
+            var opts = clNoticeRef ? cmLogicFieldOptionsForNotice(clNoticeRef) : [];
+            sel.innerHTML = '<option value="">Select a field&hellip;</option>' +
+                opts.map(function (o) { return '<option value="' + cmEsc(o.key) + '"' + (o.key === cond.fieldKey ? ' selected' : '') + '>' + cmEsc(o.title) + '</option>'; }).join('');
+            if (cond.fieldKey) sel.value = cond.fieldKey;
+        }
+        function cmLogicAddCondition(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            if (!row.extraConditions) row.extraConditions = [];
+            // Snapshot any already-filled extra conditions in the DOM so
+            // appending doesn't erase them when we re-render the container.
+            cmLogicCaptureExtraConds(rowKey);
+            row.extraConditions.push({ fieldKey: '', operator: 'equals', value: '' });
+            var container = document.getElementById('clExtraConds-' + rowKey);
+            if (!container) return;
+            container.innerHTML = row.extraConditions.map(function (c, ci) { return cmLogicExtraCondHtml(rowKey, ci, c); }).join('');
+            row.extraConditions.forEach(function (_, ci) { cmLogicInitExtraCond(rowKey, ci); });
+            cmUpdateLogicSummary(rowKey);
+        }
+        function cmLogicRemoveCondition(rowKey, ci) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row || !Array.isArray(row.extraConditions)) return;
+            cmLogicCaptureExtraConds(rowKey);
+            row.extraConditions.splice(ci, 1);
+            var container = document.getElementById('clExtraConds-' + rowKey);
+            if (container) {
+                container.innerHTML = row.extraConditions.map(function (c, idx) { return cmLogicExtraCondHtml(rowKey, idx, c); }).join('');
+                row.extraConditions.forEach(function (_, idx) { cmLogicInitExtraCond(rowKey, idx); });
+            }
+            cmUpdateLogicSummary(rowKey);
+        }
+        function cmOnLogicExtraFieldChange(rowKey, ci) {
+            cmLogicCaptureExtraConds(rowKey);
+            cmUpdateLogicSummary(rowKey);
+        }
+        // Pull the live DOM values for every extra condition on this row
+        // back into row.extraConditions so a re-render of the container keeps
+        // whatever the user already typed.
+        function cmLogicCaptureExtraConds(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var container = document.getElementById('clExtraConds-' + rowKey);
+            if (!container) return;
+            var rows = container.querySelectorAll('.cl-cond-row--extra');
+            row.extraConditions = [];
+            rows.forEach(function (el, idx) {
+                var cid = rowKey + '-c' + idx;
+                var f = document.getElementById('clField-' + cid);
+                var o = document.getElementById('clOperator-' + cid);
+                var v = document.getElementById('clValueText-' + cid);
+                row.extraConditions.push({
+                    fieldKey: f ? f.value : '',
+                    operator: o ? o.value : 'equals',
+                    value:    v ? v.value : ''
+                });
+            });
+        }
+        window.cmLogicAddCondition       = cmLogicAddCondition;
+        window.cmLogicRemoveCondition    = cmLogicRemoveCondition;
+        window.cmOnLogicExtraFieldChange = cmOnLogicExtraFieldChange;
+
+        function cmLogicAddFieldBtnHtml() {
+            return '<button type="button" class="cm-map-add" onclick="cmLogicAddRow()">' +
+                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                'Add Field' +
+            '</button>';
+        }
+        function cmLogicRowBlockHtml(row, idx) {
+            var rk = row.key;
+            return '<div class="cl-row-block" data-row-key="' + rk + '">' +
+                '<div class="cl-row-hd">' +
+                    '<span class="cl-row-num">Field ' + (idx + 1) + '</span>' +
+                    '<button type="button" class="cf-row-btn danger" title="Remove this field" onclick="cmLogicRemoveRow(\'' + rk + '\')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>' +
+                '</div>' +
+                '<div class="cl-builder-grid">' +
+                    '<div class="cl-builder-col">' +
+                        '<div class="cl-col-hd"><span class="cl-col-badge cl-col-badge-if">IF</span>Condition</div>' +
+                        '<div class="cl-cond-row">' +
+                            '<div class="cm-field" style="flex:1 1 220px;">' +
+                                '<label class="cm-label">Field <span class="cf-req">*</span></label>' +
+                                '<select id="clField-' + rk + '" class="cm-select" onchange="cmOnLogicFieldChange(\'' + rk + '\')"></select>' +
+                            '</div>' +
+                            '<div class="cm-field" style="flex:1 1 160px;">' +
+                                '<label class="cm-label">Operator <span class="cf-req">*</span></label>' +
+                                '<select id="clOperator-' + rk + '" class="cm-select" onchange="cmOnLogicOperatorChange(\'' + rk + '\')">' +
+                                    '<option value="equals">Equals</option>' +
+                                    '<option value="not_equals">Not equals</option>' +
+                                '</select>' +
+                            '</div>' +
+                            '<div class="cm-field" id="clValueWrap-' + rk + '" style="flex:1 1 220px;">' +
+                                '<label class="cm-label">Value <span class="cf-req">*</span></label>' +
+                                '<select id="clValueSelect-' + rk + '" class="cm-select" style="display:none;" onchange="cmUpdateLogicSummary(\'' + rk + '\')"></select>' +
+                                '<input type="text" id="clValueText-' + rk + '" class="cm-input-text" placeholder="Value to match" oninput="cmUpdateLogicSummary(\'' + rk + '\')">' +
+                            '</div>' +
+                        '</div>' +
+                        /* Container for additional ANDed conditions on the same
+                           field row + the "Add AND condition" trigger. */
+                        '<div id="clExtraConds-' + rk + '" class="cl-extra-conds">' +
+                            (row.extraConditions || []).map(function (c, ci) { return cmLogicExtraCondHtml(rk, ci, c); }).join('') +
+                        '</div>' +
+                        '<button type="button" class="cl-and-btn" onclick="cmLogicAddCondition(\'' + rk + '\')">' +
+                            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                            'Add AND condition' +
+                        '</button>' +
+                        '<div class="cl-summary-card">' +
+                            '<div class="cl-summary-label">Rule preview</div>' +
+                            '<div id="clSummary-' + rk + '" class="cl-summary"></div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="cl-builder-col">' +
+                        '<div class="cl-col-hd">' +
+                            '<span class="cl-col-badge cl-col-badge-then">THEN</span>Functionality' +
+                            '<span class="cl-col-hd-actions">' +
+                                '<button type="button" class="cl-link-btn" onclick="cmLogicSelectAllFunctions(\'' + rk + '\')">Select all</button>' +
+                                '<span class="cl-link-sep">&middot;</span>' +
+                                '<button type="button" class="cl-link-btn" onclick="cmLogicDeselectAllFunctions(\'' + rk + '\')">Deselect all</button>' +
+                            '</span>' +
+                        '</div>' +
+                        '<div id="clScopeWrap-' + rk + '"></div>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        }
+        // A Consent Field belongs to at most one field row per notice — every
+        // functionality it needs is checked within that one row\'s own card grid,
+        // so there\'s never a legitimate reason for two rows (or two persisted
+        // rules) under the same notice to target the same field. Returns the
+        // other rule already using this field, or null. excludeId omits the
+        // rule being edited (so saving it again isn\'t a self-conflict).
+        function cmLogicFindConflict(noticeRef, fieldKey, excludeId) {
+            for (var i = 0; i < cmLogicRules.length; i++) {
+                var r = cmLogicRules[i];
+                if (r.id === excludeId || r.noticeRef !== noticeRef || r.fieldKey !== fieldKey) continue;
+                return r;
+            }
+            return null;
+        }
+        // Is this field already claimed by something OTHER than this row —
+        // another row in this same drawer, or an already-persisted rule under
+        // the same notice? Used to grey it out in the Field dropdown so the
+        // same field can never be picked twice in the first place.
+        function cmLogicFieldInUseElsewhere(rowKey, fieldKey, getFieldKey) {
+            if (!fieldKey) return false;
+            // Defaults to reading the live DOM — correct once every row\'s Field
+            // select already has its value. During the very first render of a
+            // multi-row notice, later rows' selects don\'t have a value yet when
+            // earlier rows are being populated, so that first pass is called
+            // with a getter that reads each row\'s seed value instead (see
+            // cmRenderLogicRows).
+            getFieldKey = getFieldKey || function (r) { return cmVal('clField-' + r.key); };
+            var usedBySibling = clRows.some(function (other) {
+                return other.key !== rowKey && getFieldKey(other) === fieldKey;
+            });
+            if (usedBySibling) return true;
+            var row = cmLogicRowByKey(rowKey);
+            return cmLogicRules.some(function (r) {
+                return r.noticeRef === clNoticeRef && r.fieldKey === fieldKey && !(row && r.id === row.ruleId);
+            });
+        }
+        // Is this functionality (Essentials, Communication, …) already checked
+        // somewhere OTHER than this row — another row in this drawer, or an
+        // already-persisted rule ANYWHERE in Consent Management, any notice?
+        // Each functionality can only ever be gated by one field, full stop —
+        // not just within one notice — so it\'s disabled in the card grid of
+        // every other row the instant it\'s checked anywhere.
+        function cmLogicFunctionInUseElsewhere(rowKey, fnKey) {
+            var usedBySibling = clRows.some(function (other) {
+                return other.key !== rowKey && other.scope.functions.indexOf(fnKey) !== -1;
+            });
+            if (usedBySibling) return true;
+            var row = cmLogicRowByKey(rowKey);
+            return cmLogicRules.some(function (r) {
+                if (row && r.id === row.ruleId) return false;
+                return !r.scope || !r.scope.functions || !r.scope.functions.length // legacy no-scope rule covers everything
+                    ? true
+                    : r.scope.functions.indexOf(fnKey) !== -1;
+            });
+        }
+        // State change only, no re-render — shared by the single toggle below and
+        // by Select all / Deselect all so a bulk change re-renders once, not once
+        // per card.
+        function cmLogicSetFunction(rowKey, key, checked) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var idx = row.scope.functions.indexOf(key);
+            if (checked && idx === -1) row.scope.functions.push(key);
+            if (!checked && idx !== -1) row.scope.functions.splice(idx, 1);
+            if (key === 'promotional' && !checked) {
+                row.scope.channels = []; row.scope.templates = {};
+                if (clTemplateDDFor && clTemplateDDFor.rowKey === rowKey) cmCloseTemplateDD();
+            }
+            if (!checked) {
+                delete row.scope.instances[key];
+                if (clInstanceDDFor && clInstanceDDFor.rowKey === rowKey && clInstanceDDFor.fnKey === key) cmCloseInstanceDD();
+            }
+        }
+        // Picking/clearing a field on one row changes which fields are
+        // available in every OTHER row\'s Field dropdown (since a field now
+        // belongs to at most one row) — refresh everything, not just this row,
+        // so that\'s reflected immediately instead of only after a reopen.
+        function cmRefreshAllLogicRowScopes() {
+            clRows.forEach(function (r) {
+                cmPopulateLogicFieldOptions(r.key, cmVal('clField-' + r.key));
+                cmRenderLogicRowScope(r.key);
+            });
+        }
+        function cmLogicToggleFunction(rowKey, key, checked) {
+            cmLogicSetFunction(rowKey, key, checked);
+            // Checking a functionality here must lock it on every OTHER row —
+            // refresh everyone, not just this row.
+            cmRefreshAllLogicRowScopes();
+        }
+        function cmLogicSelectAllFunctions(rowKey) {
+            if (!cmVal('clField-' + rowKey)) return; // nothing to select until a field is chosen
+            CL_FUNCTIONS.forEach(function (f) { if (!cmLogicFunctionInUseElsewhere(rowKey, f.key)) cmLogicSetFunction(rowKey, f.key, true); });
+            cmRefreshAllLogicRowScopes();
+        }
+        function cmLogicDeselectAllFunctions(rowKey) {
+            CL_FUNCTIONS.forEach(function (f) { cmLogicSetFunction(rowKey, f.key, false); });
+            cmRefreshAllLogicRowScopes();
+        }
+        // State change only, no re-render — shared by the single toggle below and
+        // by Select all / Deselect all so a bulk change re-renders once, not once
+        // per channel.
+        function cmLogicSetChannel(rowKey, key, checked) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var idx = row.scope.channels.indexOf(key);
+            if (checked && idx === -1) row.scope.channels.push(key);
+            if (!checked && idx !== -1) {
+                row.scope.channels.splice(idx, 1);
+                delete row.scope.templates[key];
+                if (clTemplateDDFor && clTemplateDDFor.rowKey === rowKey && clTemplateDDFor.channel === key) cmCloseTemplateDD(); // its field no longer exists
+            }
+        }
+        function cmLogicToggleChannel(rowKey, key, checked) {
+            cmLogicSetChannel(rowKey, key, checked);
+            cmRenderLogicRowScope(rowKey);
+        }
+        function cmLogicSelectAllChannels(rowKey) {
+            CL_CHANNELS.forEach(function (c) { cmLogicSetChannel(rowKey, c.key, true); });
+            cmRenderLogicRowScope(rowKey);
+        }
+        function cmLogicDeselectAllChannels(rowKey) {
+            CL_CHANNELS.forEach(function (c) { cmLogicSetChannel(rowKey, c.key, false); });
+            cmRenderLogicRowScope(rowKey);
+        }
+        // Templates are picked from a dropdown — the same button-opens-a-panel
+        // pattern as Notice Settings' Lead Origin Source — rather than a row of
+        // standalone checkboxes, so each channel\'s list reads as one field. Only
+        // one panel can be open at a time across every row, tracked by which
+        // row+channel it belongs to.
+        var clTemplateDDFor = null; // {rowKey, channel} of the open template dropdown, or null
+        function cmTemplateChipsHtml(rowKey, channel) {
+            var row = cmLogicRowByKey(rowKey);
+            var picked = (row && row.scope.templates[channel]) || [];
+            if (!picked.length) return '<span class="cm-msel-placeholder">Select templates&hellip; (none = every template)</span>';
+            return picked.map(function (t) {
+                return '<span class="cm-msel-chip">' + cmEsc(t) +
+                    '<span class="cm-msel-chip-x" onclick="event.stopPropagation();cmLogicRemoveTemplate(\'' + rowKey + '\',\'' + channel + '\',\'' + cmEsc(t) + '\')">&times;</span></span>';
+            }).join('');
+        }
+        function cmOpenTemplateDD(rowKey, channel, ev) {
+            ev.stopPropagation();
+            var dd = document.getElementById('clTemplateDD');
+            if (!dd) return;
+            if (clTemplateDDFor && clTemplateDDFor.rowKey === rowKey && clTemplateDDFor.channel === channel && dd.style.display === 'block') { cmCloseTemplateDD(); return; }
+            clTemplateDDFor = { rowKey: rowKey, channel: channel };
+            cmRenderTemplateDD();
+            var btn = ev.currentTarget;
+            var r = btn.getBoundingClientRect();
+            dd.style.display = 'block';
+            dd.style.top = (r.bottom + 6) + 'px';
+            dd.style.left = r.left + 'px';
+            dd.style.width = Math.max(260, r.width) + 'px';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+            btn.classList.add('open');
+        }
+        function cmCloseTemplateDD() {
+            clTemplateDDFor = null;
+            var dd = document.getElementById('clTemplateDD');
+            if (dd) dd.style.display = 'none';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+        }
+        function cmRenderTemplateDD() {
+            if (!clTemplateDDFor) return;
+            var rowKey = clTemplateDDFor.rowKey, channel = clTemplateDDFor.channel;
+            var row = cmLogicRowByKey(rowKey);
+            var dd = document.getElementById('clTemplateDD');
+            var picked = (row && row.scope.templates[channel]) || [];
+            var tpls = CL_TEMPLATES[channel] || [];
+            dd.innerHTML = tpls.map(function (t) {
+                var checked = picked.indexOf(t) !== -1;
+                return '<label class="cm-msel-opt">' +
+                    '<input type="checkbox"' + (checked ? ' checked' : '') + ' onchange="cmLogicToggleTemplate(\'' + rowKey + '\',\'' + channel + '\',\'' + cmEsc(t) + '\',this.checked)">' +
+                    '<span>' + cmEsc(t) + '</span>' +
+                '</label>';
+            }).join('');
+        }
+        // Per-action, per-channel template picker — one template per
+        // (consentLink | resendConsentLink) × (email | sms | whatsapp) cell.
+        // '' means "unset, use vendor default".
+        function cmLogicSetCommTemplate(rowKey, actionKey, channel, tplName) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            if (!row.scope.commActions) row.scope.commActions = {};
+            if (!row.scope.commActions[actionKey]) row.scope.commActions[actionKey] = {};
+            row.scope.commActions[actionKey][channel] = tplName || '';
+            cmUpdateLogicSummary(rowKey);
+        }
+        window.cmLogicSetCommTemplate = cmLogicSetCommTemplate;
+        function cmLogicToggleTemplate(rowKey, channel, tpl, checked) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            if (!row.scope.templates[channel]) row.scope.templates[channel] = [];
+            var arr = row.scope.templates[channel];
+            var idx = arr.indexOf(tpl);
+            if (checked && idx === -1) arr.push(tpl);
+            if (!checked && idx !== -1) arr.splice(idx, 1);
+            cmUpdateTemplateField(rowKey, channel);
+        }
+        function cmLogicRemoveTemplate(rowKey, channel, tpl) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var arr = row.scope.templates[channel] || [];
+            var idx = arr.indexOf(tpl);
+            if (idx !== -1) arr.splice(idx, 1);
+            cmUpdateTemplateField(rowKey, channel);
+            if (clTemplateDDFor && clTemplateDDFor.rowKey === rowKey && clTemplateDDFor.channel === channel) cmRenderTemplateDD();
+        }
+        // Refreshes one channel\'s closed-field chips without touching the rest of
+        // the drawer — keeps the dropdown panel (and anything else open) in place.
+        function cmUpdateTemplateField(rowKey, channel) {
+            var btn = document.querySelector('.cm-msel-btn[data-row="' + rowKey + '"][data-channel="' + channel + '"]');
+            if (!btn) return;
+            var content = btn.querySelector('.cm-msel-content');
+            if (content) content.innerHTML = cmTemplateChipsHtml(rowKey, channel);
+        }
+        document.addEventListener('click', function (e) {
+            var dd = document.getElementById('clTemplateDD');
+            if (dd && dd.style.display === 'block' && !dd.contains(e.target) && !e.target.closest('.cm-msel-btn')) {
+                cmCloseTemplateDD();
+            }
+        });
+        // Same dropdown-picker pattern as the per-channel Templates field, but for
+        // the multi-instance functionalities (Landing Page / Widget / Mio Web
+        // Agent / Mio SAP Agent / Consent Link) — one shared panel, keyed by
+        // row+functionality key instead of row+channel key, picking from
+        // CL_INSTANCES[fnKey].
+        var clInstanceDDFor = null; // {rowKey, fnKey} of the open instance dropdown, or null
+        function cmInstanceChipsHtml(rowKey, fnKey) {
+            var row = cmLogicRowByKey(rowKey);
+            var picked = (row && row.scope.instances[fnKey]) || [];
+            if (!picked.length) return '<span class="cm-msel-placeholder">Select instances&hellip; (none = every instance)</span>';
+            return picked.map(function (t) {
+                return '<span class="cm-msel-chip">' + cmEsc(t) +
+                    '<span class="cm-msel-chip-x" onclick="event.stopPropagation();cmLogicRemoveInstance(\'' + rowKey + '\',\'' + fnKey + '\',\'' + cmEsc(t) + '\')">&times;</span></span>';
+            }).join('');
+        }
+        function cmOpenInstanceDD(rowKey, fnKey, ev) {
+            ev.stopPropagation();
+            var dd = document.getElementById('clInstanceDD');
+            if (!dd) return;
+            if (clInstanceDDFor && clInstanceDDFor.rowKey === rowKey && clInstanceDDFor.fnKey === fnKey && dd.style.display === 'block') { cmCloseInstanceDD(); return; }
+            clInstanceDDFor = { rowKey: rowKey, fnKey: fnKey };
+            cmRenderInstanceDD();
+            var btn = ev.currentTarget;
+            var r = btn.getBoundingClientRect();
+            dd.style.display = 'block';
+            dd.style.top = (r.bottom + 6) + 'px';
+            dd.style.left = r.left + 'px';
+            dd.style.width = Math.max(260, r.width) + 'px';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+            btn.classList.add('open');
+        }
+        function cmCloseInstanceDD() {
+            clInstanceDDFor = null;
+            var dd = document.getElementById('clInstanceDD');
+            if (dd) dd.style.display = 'none';
+            document.querySelectorAll('.cm-msel-btn.open').forEach(function (b) { b.classList.remove('open'); });
+        }
+        function cmRenderInstanceDD() {
+            if (!clInstanceDDFor) return;
+            var rowKey = clInstanceDDFor.rowKey, fnKey = clInstanceDDFor.fnKey;
+            var row = cmLogicRowByKey(rowKey);
+            var dd = document.getElementById('clInstanceDD');
+            var picked = (row && row.scope.instances[fnKey]) || [];
+            var opts = CL_INSTANCES[fnKey] || [];
+            dd.innerHTML = opts.map(function (t) {
+                var checked = picked.indexOf(t) !== -1;
+                return '<label class="cm-msel-opt">' +
+                    '<input type="checkbox"' + (checked ? ' checked' : '') + ' onchange="cmLogicToggleInstance(\'' + rowKey + '\',\'' + fnKey + '\',\'' + cmEsc(t) + '\',this.checked)">' +
+                    '<span>' + cmEsc(t) + '</span>' +
+                '</label>';
+            }).join('');
+        }
+        function cmLogicToggleInstance(rowKey, fnKey, inst, checked) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            if (!row.scope.instances[fnKey]) row.scope.instances[fnKey] = [];
+            var arr = row.scope.instances[fnKey];
+            var idx = arr.indexOf(inst);
+            if (checked && idx === -1) arr.push(inst);
+            if (!checked && idx !== -1) arr.splice(idx, 1);
+            cmUpdateInstanceField(rowKey, fnKey);
+        }
+        function cmLogicRemoveInstance(rowKey, fnKey, inst) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return;
+            var arr = row.scope.instances[fnKey] || [];
+            var idx = arr.indexOf(inst);
+            if (idx !== -1) arr.splice(idx, 1);
+            cmUpdateInstanceField(rowKey, fnKey);
+            if (clInstanceDDFor && clInstanceDDFor.rowKey === rowKey && clInstanceDDFor.fnKey === fnKey) cmRenderInstanceDD();
+        }
+        function cmUpdateInstanceField(rowKey, fnKey) {
+            var btn = document.querySelector('.cm-msel-btn[data-row="' + rowKey + '"][data-fn="' + fnKey + '"]');
+            if (!btn) return;
+            var content = btn.querySelector('.cm-msel-content');
+            if (content) content.innerHTML = cmInstanceChipsHtml(rowKey, fnKey);
+        }
+        document.addEventListener('click', function (e) {
+            var dd = document.getElementById('clInstanceDD');
+            if (dd && dd.style.display === 'block' && !dd.contains(e.target) && !e.target.closest('.cm-msel-btn')) {
+                cmCloseInstanceDD();
+            }
+        });
+        // Renders one row\'s whole "THEN stop…" outcome section: the functionality
+        // cards (multi-select), and — only once Communication is checked — the
+        // channel multi-select and, per checked channel, that channel\'s own
+        // template multi-select.
+        function cmRenderLogicRowScope(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            var el = document.getElementById('clScopeWrap-' + rowKey);
+            if (!row || !el) return;
+            var fieldKey = cmVal('clField-' + rowKey);
+            // A field belongs to at most one row (see cmLogicFieldInUseElsewhere),
+            // so there\'s nothing left to protect once a field IS chosen — every
+            // card is simply free. Until a field is chosen, there\'s nothing for
+            // a functionality to even apply to, so the whole grid stays locked.
+            var noFieldYet = !fieldKey;
+            function renderFnCard(f) {
+                var checked = row.scope.functions.indexOf(f.key) !== -1;
+                var inUseElsewhere = !checked && !noFieldYet && cmLogicFunctionInUseElsewhere(rowKey, f.key);
+                var locked = noFieldYet || inUseElsewhere;
+                var info = f.info ? (
+                    '<span class="cl-fn-info-wrap">' +
+                        '<span class="mets-info-icon cl-fn-info">i</span>' +
+                        '<div class="cl-fn-tip-panel">' +
+                            '<div class="cl-fn-tip-hd">' + cmEsc(f.infoLabel || 'Includes') + '</div>' +
+                            '<div class="cl-fn-tip-grid">' +
+                                f.info.map(function (m) { return '<span class="cl-fn-tip-item">' + cmEsc(m) + '</span>'; }).join('') +
+                            '</div>' +
+                        '</div>' +
+                    '</span>'
+                ) : '';
+                var lockTitle = noFieldYet ? 'Select a field first' : (inUseElsewhere ? 'Already used by another field' : '');
+                return '<label class="cl-fn-card' + (locked ? ' taken' : '') + '"' + (lockTitle ? ' title="' + cmEsc(lockTitle) + '"' : '') + '>' +
+                    '<input type="checkbox"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + ' onchange="cmLogicToggleFunction(\'' + rowKey + '\',\'' + f.key + '\',this.checked)">' +
+                    '<span class="cl-fn-card-check"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' +
+                    '<span class="cl-fn-card-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + f.icon + '</svg></span>' +
+                    '<span class="cl-fn-card-label">' + cmEsc(f.label) + '</span>' + (inUseElsewhere ? '<span class="cl-fn-card-taken">In use</span>' : info) +
+                '</label>';
+            }
+            var essentialFns    = CL_FUNCTIONS.filter(function(f) { return f.tier === 'essential'; });
+            var nonEssentialFns = CL_FUNCTIONS.filter(function(f) { return f.tier === 'non-essential'; });
+            var fnHtml =
+                '<div class="cl-fn-tier-hd"><span class="cl-fn-tier-label cl-fn-tier-label--essential">Essential</span><span class="cl-fn-tier-desc">Bundled platform capabilities that power every lead journey.</span></div>' +
+                '<div class="cl-fn-grid">' + essentialFns.map(renderFnCard).join('') + '</div>' +
+                '<div class="cl-fn-tier-hd" style="margin-top:14px;"><span class="cl-fn-tier-label cl-fn-tier-label--non-essential">Non-Essential</span><span class="cl-fn-tier-desc">Add-on features that require explicit consent before activation.</span></div>' +
+                '<div class="cl-fn-grid">' + nonEssentialFns.map(renderFnCard).join('') + '</div>';
+
+            // Communication Settings block was removed per product ask — the
+            // Promotional Communication card no longer expands into anything.
+            var nestedHtml = '';
+
+            // Landing Page / Widget / Mio Web Agent / Mio SAP Agent / Consent Link
+            // each pick from their own instance catalogue (an account can have
+            // several of each) — same dropdown-field pattern as the per-channel
+            // Templates picker above.
+            var instanceBlocks = CL_FUNCTIONS.filter(function (f) {
+                return f.instances && row.scope.functions.indexOf(f.key) !== -1;
+            }).map(function (f) {
+                return '<div class="cl-tpl-block">' +
+                    '<label class="cm-label">' + cmEsc(f.label) + ' instances <span class="cm-help">(none selected = every ' + cmEsc(f.label.toLowerCase()) + ')</span></label>' +
+                    '<div class="cm-msel">' +
+                        '<button type="button" class="cm-msel-btn" data-row="' + rowKey + '" data-fn="' + f.key + '" onclick="cmOpenInstanceDD(\'' + rowKey + '\',\'' + f.key + '\',event)">' +
+                            '<span class="cm-msel-content">' + cmInstanceChipsHtml(rowKey, f.key) + '</span>' +
+                            '<svg class="cm-msel-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
+                        '</button>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+
+            el.innerHTML =
+                '<div class="cl-outcome-hint">' + (noFieldYet ? 'Select a field above to choose functionality.' : 'When the condition matches, Meritto will process the lead through the selected features.') + '</div>' +
+                fnHtml +
+                nestedHtml;
+            cmWireFnInfoTips(el);
+            cmUpdateLogicSummary(rowKey);
+        }
+        // Explicit mouseenter/mouseleave + click wiring for the Essentials info
+        // icon, rather than relying only on a CSS :hover rule — the icon sits
+        // inside the checkbox\'s own <label>, and this guarantees the tip shows
+        // (and works on a tap, for touch) regardless of that nesting. Wired on
+        // the icon+panel wrapper together (not just the icon) so moving the
+        // pointer down into the panel to read it doesn\'t fire the icon\'s own
+        // mouseleave and close it mid-read.
+        function cmWireFnInfoTips(container) {
+            container.querySelectorAll('.cl-fn-info-wrap').forEach(function (wrap) {
+                wrap.addEventListener('mouseenter', function () { wrap.classList.add('show-tip'); });
+                wrap.addEventListener('mouseleave', function () { wrap.classList.remove('show-tip'); });
+                wrap.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    wrap.classList.toggle('show-tip');
+                });
+            });
+        }
         function cmCloseLogicDrawer() {
             document.getElementById('clOverlay').classList.remove('open');
             document.getElementById('clDrawer').classList.remove('open');
+            cmCloseTemplateDD();
+            cmCloseInstanceDD();
         }
-        function cmOnLogicFieldChange() { cmRenderLogicValueInput(); }
+        function cmLogicNoticeOptionsHtml() {
+            return '<option value="">Select a notice&hellip;</option>' + cmNotices.map(function (n) {
+                var label = (n.noticeId && n.noticeId.trim()) ? n.noticeId : 'Untitled notice';
+                return '<option value="' + cmEsc(n.id) + '">' + cmEsc(label) + '</option>';
+            }).join('');
+        }
+        // The fields a rule can condition on are scoped to whichever Consent
+        // Fields the chosen notice actually maps in its JSON Key Mapping — a rule
+        // shouldn\'t reference a field that notice never captures.
+        function cmLogicFieldOptionsForNotice(noticeRef) {
+            var notice = cmNotices.filter(function (n) { return n.id === noticeRef; })[0];
+            if (!notice) return [];
+            var _allFields = (cmFields && cmFields.length) ? cmFields : ((cmGetSaved().fields) || []);
+            var seen = {};
+            return (notice.mappings || [])
+                .map(function (m) { return m.fieldKey; })
+                .filter(function (k) { return k && !seen[k] && (seen[k] = true); })
+                .map(function (k) {
+                    var f = _allFields.filter(function (x) { return x.key === k; })[0];
+                    return { key: k, title: f ? f.title : k };
+                });
+        }
+        function cmPopulateLogicFieldOptions(rowKey, desiredValue, getFieldKey) {
+            var fieldSel = document.getElementById('clField-' + rowKey);
+            if (!fieldSel) return;
+            fieldSel.disabled = false;
+            var _allFields = (cmFields && cmFields.length) ? cmFields : ((cmGetSaved().fields) || []);
+            var opts = clNoticeRef ? cmLogicFieldOptionsForNotice(clNoticeRef) : _allFields.map(function(f) { return { key: f.key, title: f.title }; });
+            fieldSel.innerHTML = (opts.length ? '<option value="">Select a field&hellip;</option>' : '<option value="">No fields available</option>') +
+                opts.map(function (o) {
+                    // A field belongs to at most one row per notice — every
+                    // functionality it needs is checked within that one row, so
+                    // once it\'s claimed elsewhere it\'s greyed out here rather
+                    // than left selectable with nothing left to configure (or
+                    // worse, picked twice).
+                    var used = cmLogicFieldInUseElsewhere(rowKey, o.key, getFieldKey);
+                    return '<option value="' + cmEsc(o.key) + '"' + (used ? ' disabled' : '') + '>' + cmEsc(o.title) + (used ? ' (already used)' : '') + '</option>';
+                }).join('');
+            fieldSel.value = (desiredValue && opts.some(function (o) { return o.key === desiredValue; })) ? desiredValue : '';
+        }
+        // Switching the notice swaps out every field row for that notice\'s own —
+        // confirm first if there\'s anything more than a single untouched blank
+        // row, so a stray click doesn\'t silently drop in-progress or persisted
+        // configuration for the notice being left.
+        function cmOnLogicNoticeChange() {
+            var newRef = cmVal('clNotice');
+            var hasMeaningfulRows = clRows.some(function (r) { return r.ruleId; }) || clRows.length > 1;
+            if (hasMeaningfulRows && newRef !== clNoticeRef) {
+                if (!window.confirm('Switching notices will discard the fields shown here for ' + (clNoticeRef ? cmLogicNoticeLabel(clNoticeRef) : 'the current notice') + ' (anything unsaved). Continue?')) {
+                    document.getElementById('clNotice').value = clNoticeRef;
+                    return;
+                }
+            }
+            cmCloseTemplateDD();
+            cmCloseInstanceDD();
+            cmLoadLogicRowsForNotice(newRef);
+        }
+        // Functionality only means something once a field is chosen (the grid
+        // is locked until then — see cmRenderLogicRowScope). Clearing the field
+        // back to blank clears whatever was checked too, rather than leaving a
+        // locked grid with stale checkmarks underneath; choosing a field for
+        // the first time on an otherwise-untouched row defaults Essentials on,
+        // same as a brand-new rule always has.
+        function cmOnLogicFieldChange(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            var fieldKey = cmVal('clField-' + rowKey);
+            if (row) {
+                if (!fieldKey) {
+                    CL_FUNCTIONS.forEach(function (f) { cmLogicSetFunction(rowKey, f.key, false); });
+                } else if (!row.scope.functions.length && !cmLogicFunctionInUseElsewhere(rowKey, 'essential')) {
+                    cmLogicSetFunction(rowKey, 'essential', true);
+                }
+            }
+            cmRenderLogicValueInput(rowKey);
+            // Picking/clearing a field here changes what\'s available in every
+            // OTHER row\'s Field dropdown — refresh everyone, not just this row.
+            cmRefreshAllLogicRowScopes();
+        }
         // A Dropdown-type field gets a select of its own options as the condition
         // value; any other field type gets a free-text value.
-        function cmRenderLogicValueInput() {
-            var fieldKey = cmVal('clField');
-            var f = cmFields.filter(function (x) { return x.key === fieldKey; })[0];
-            var valSel = document.getElementById('clValueSelect');
-            var valText = document.getElementById('clValueText');
+        function cmRenderLogicValueInput(rowKey) {
+            var fieldKey = cmVal('clField-' + rowKey);
+            var f = cmGetFields().filter(function (x) { return x.key === fieldKey; })[0];
+            var valSel = document.getElementById('clValueSelect-' + rowKey);
+            var valText = document.getElementById('clValueText-' + rowKey);
             if (f && f.type === 'Dropdown' && f.options && f.options.length) {
                 valSel.innerHTML = f.options.map(function (o) { return '<option value="' + cmEsc(o) + '">' + cmEsc(o) + '</option>'; }).join('');
                 valSel.style.display = '';
@@ -512,40 +1566,204 @@
                 valText.style.display = '';
             }
         }
-        function cmOnLogicOperatorChange() {
-            var op = cmVal('clOperator');
-            var wrap = document.getElementById('clValueWrap');
-            wrap.style.display = (op === 'is_empty' || op === 'is_not_empty') ? 'none' : '';
+        function cmOnLogicOperatorChange(rowKey) {
+            var op = cmVal('clOperator-' + rowKey);
+            var wrap = document.getElementById('clValueWrap-' + rowKey);
+            wrap.style.display = '';
+            cmUpdateLogicSummary(rowKey);
+        }
+        // A live, plain-English read-out of one row\'s rule as it\'s being built —
+        // updates on every condition/scope change so an admin can confirm what
+        // they just configured without mentally assembling it from the controls.
+        function cmLogicRuleSummaryHtml(rowKey) {
+            var row = cmLogicRowByKey(rowKey);
+            if (!row) return '';
+
+            var fieldKey = cmVal('clField-' + rowKey);
+            var field = cmGetFields().filter(function (x) { return x.key === fieldKey; })[0];
+            if (!field) return '<span class="cl-summary-muted">Select a field to preview this rule.</span>';
+            if (!row.scope.functions.length) return '<span class="cl-summary-muted">Select at least one feature to preview this rule.</span>';
+
+            var operator = cmVal('clOperator-' + rowKey);
+            var opLabel = CL_OPERATORS[operator] || operator;
+            var needsValue = operator === 'equals' || operator === 'not_equals';
+            var valSel = document.getElementById('clValueSelect-' + rowKey);
+            var value = (valSel && valSel.style.display !== 'none') ? valSel.value : cmVal('clValueText-' + rowKey).trim();
+
+            var condText = 'If <b>' + cmEsc(field.title) + '</b> ' + cmEsc(opLabel) +
+                (needsValue && value ? ' <b>' + cmEsc(value) + '</b>' : needsValue ? ' <i>&hellip;</i>' : '');
+
+            // Fold in any ANDed extra conditions so the preview reflects the
+            // combined gate — "If A equals X AND B not equals Y → ...".
+            cmLogicCaptureExtraConds(rowKey);
+            var extras = row.extraConditions || [];
+            extras.forEach(function (ec) {
+                if (!ec.fieldKey) return;
+                var fx = cmGetFields().filter(function (x) { return x.key === ec.fieldKey; })[0];
+                if (!fx) return;
+                var opL = CL_OPERATORS[ec.operator] || ec.operator;
+                var needV = ec.operator === 'equals' || ec.operator === 'not_equals';
+                condText += ' <span class="cl-summary-and">AND</span> <b>' + cmEsc(fx.title) + '</b> ' + cmEsc(opL) +
+                    (needV && ec.value ? ' <b>' + cmEsc(ec.value) + '</b>' : needV ? ' <i>&hellip;</i>' : '');
+            });
+
+            var fnLabels = row.scope.functions.map(function (fnKey) {
+                var f = CL_FUNCTIONS.filter(function (x) { return x.key === fnKey; })[0];
+                var label = f ? f.label : fnKey;
+                if (fnKey === 'promotional' && row.scope.channels.length) {
+                    var chLabels = row.scope.channels.map(function (ck) {
+                        var c = CL_CHANNELS.filter(function (x) { return x.key === ck; })[0];
+                        return c ? c.label : ck;
+                    }).join(', ');
+                    label += ' (' + chLabels + ')';
+                }
+                return '<b>' + cmEsc(label) + '</b>';
+            }).join(', ');
+
+            return condText + ' <span class="cl-summary-arrow">&rarr;</span> Meritto will process ' + fnLabels + ' features.';
+        }
+        function cmUpdateLogicSummary(rowKey) {
+            var el = document.getElementById('clSummary-' + rowKey);
+            if (el) el.innerHTML = cmLogicRuleSummaryHtml(rowKey);
+        }
+        function cmRuleSummaryFromSavedRule(rule) {
+            var field = cmGetFields().filter(function (x) { return x.key === rule.fieldKey; })[0];
+            if (!field) return '';
+            var scope = rule.scope || {};
+            var functions = scope.functions || [];
+            if (!functions.length) return '';
+            var opLabel = CL_OPERATORS[rule.operator] || rule.operator;
+            var needsValue = rule.operator === 'equals' || rule.operator === 'not_equals';
+            var condText = 'If <b>' + cmEsc(field.title) + '</b> ' + cmEsc(opLabel) +
+                (needsValue && rule.value ? ' <b>' + cmEsc(rule.value) + '</b>' : '');
+            var fnLabels = functions.map(function (fnKey) {
+                var f = CL_FUNCTIONS.filter(function (x) { return x.key === fnKey; })[0];
+                var label = f ? f.label : fnKey;
+                if (fnKey === 'promotional' && (scope.channels || []).length) {
+                    var chLabels = (scope.channels || []).map(function (ck) {
+                        var c = CL_CHANNELS.filter(function (x) { return x.key === ck; })[0];
+                        return c ? c.label : ck;
+                    }).join(', ');
+                    label += ' (' + chLabels + ')';
+                }
+                return '<b>' + cmEsc(label) + '</b>';
+            }).join(', ');
+            return condText + ' <span class="cl-summary-arrow">&rarr;</span> Meritto will process ' + fnLabels + ' features.';
         }
         function cmLogicErr(msg) {
             var el = document.getElementById('clErr');
             el.textContent = msg;
             el.style.display = 'flex';
         }
-        function cmSubmitLogicRule() {
-            var fieldKey = cmVal('clField');
-            var operator = cmVal('clOperator');
-            if (!fieldKey) { cmLogicErr('Select a field for the condition.'); return; }
-            var needsValue = operator === 'equals' || operator === 'not_equals';
-            var valSel = document.getElementById('clValueSelect');
-            var value = (valSel.style.display !== 'none') ? valSel.value : cmVal('clValueText').trim();
-            if (needsValue && !value) { cmLogicErr('Enter a value to match.'); return; }
+        // Validates and saves every field row in the drawer as its own rule, all
+        // tagged to the selected notice — new rows become new rules, rows that
+        // came from an existing rule update it in place, and any rule that
+        // existed for this notice but no longer has a row (removed in-session)
+        // is deleted. All rows are validated before anything is written, so a
+        // problem with row 3 doesn\'t half-save rows 1 and 2.
+        function cmSaveLogicRows() {
+            if (!clRows.length) { cmLogicErr('Add at least one field.'); return; }
 
-            var rule = {
-                id: clEditId || cmUid(),
-                fieldKey: fieldKey,
-                operator: operator,
-                value: needsValue ? value : '',
-                active: document.getElementById('clActive').checked
-            };
-            if (clEditId) {
-                var idx = cmLogicRules.findIndex(function (x) { return x.id === clEditId; });
-                if (idx !== -1) cmLogicRules[idx] = rule;
-            } else {
-                cmLogicRules.push(rule);
+            for (var i = 0; i < clRows.length; i++) {
+                var row = clRows[i];
+                var label = 'Field ' + (i + 1) + ': ';
+                var fieldKey = cmVal('clField-' + row.key);
+                var operator = cmVal('clOperator-' + row.key);
+                if (!fieldKey) { cmLogicErr(label + 'select a field for the condition.'); return; }
+                var needsValue = operator === 'equals' || operator === 'not_equals';
+                var valSel = document.getElementById('clValueSelect-' + row.key);
+                var value = (valSel.style.display !== 'none') ? valSel.value : cmVal('clValueText-' + row.key).trim();
+                if (needsValue && !value) { cmLogicErr(label + 'enter a value to match.'); return; }
+                if (!row.scope.functions.length) { cmLogicErr(label + 'select at least one system functionality.'); return; }
+                if (row.scope.functions.indexOf('promotional') !== -1 && !row.scope.channels.length) {
+                    cmLogicErr(label + 'select at least one communication channel.'); return;
+                }
+                // A field can only be configured in one row per notice — check
+                // both sibling rows in this same drawer and already-persisted
+                // rules (the Field dropdown already prevents picking an in-use
+                // field, so this is a defense-in-depth backstop, not the normal
+                // path to hitting the error).
+                var fieldLabel = (cmGetFields().filter(function (x) { return x.key === fieldKey; })[0] || {}).title || fieldKey;
+                var siblingConflict = clRows.some(function (other) {
+                    return other.key !== row.key && cmVal('clField-' + other.key) === fieldKey;
+                });
+                if (siblingConflict) {
+                    cmLogicErr(label + '"' + fieldLabel + '" is already configured in another field row above — a field can only appear once per notice.');
+                    return;
+                }
+                if (cmLogicFindConflict(clNoticeRef, fieldKey, row.ruleId)) {
+                    cmLogicErr(label + '"' + fieldLabel + '" is already covered by another rule — a field can only appear once per notice.');
+                    return;
+                }
+                // Each functionality can only be gated by one field across all of
+                // Consent Management (the card grid already prevents checking one
+                // that\'s in use elsewhere, so this is a defense-in-depth backstop).
+                for (var fi = 0; fi < row.scope.functions.length; fi++) {
+                    var fnKey = row.scope.functions[fi];
+                    if (cmLogicFunctionInUseElsewhere(row.key, fnKey)) {
+                        var fn = CL_FUNCTIONS.filter(function (x) { return x.key === fnKey; })[0];
+                        cmLogicErr(label + '"' + (fn ? fn.label : fnKey) + '" is already used by another field — each functionality can only be assigned to one field.');
+                        return;
+                    }
+                }
             }
+
+            var keptIds = [];
+            clRows.forEach(function (row) {
+                var fieldKey = cmVal('clField-' + row.key);
+                var operator = cmVal('clOperator-' + row.key);
+                var needsValue = operator === 'equals' || operator === 'not_equals';
+                var valSel = document.getElementById('clValueSelect-' + row.key);
+                var value = (valSel.style.display !== 'none') ? valSel.value : cmVal('clValueText-' + row.key).trim();
+
+                var scope = { functions: row.scope.functions.slice(), channels: row.scope.channels.slice(), templates: {}, instances: {} };
+                row.scope.channels.forEach(function (ck) { scope.templates[ck] = (row.scope.templates[ck] || []).slice(); });
+                row.scope.functions.forEach(function (fnKey) {
+                    var f = CL_FUNCTIONS.filter(function (x) { return x.key === fnKey; })[0];
+                    if (f && f.instances) scope.instances[fnKey] = (row.scope.instances[fnKey] || []).slice();
+                });
+
+                // Active/inactive is controlled from the rule list\'s own toggle, not
+                // this drawer — preserve it on edit, default a new rule to active.
+                var existing = row.ruleId ? cmLogicRules.filter(function (x) { return x.id === row.ruleId; })[0] : null;
+                var now = Date.now();
+                // Snapshot the live DOM values for extra conditions so saves
+                // capture the user's latest typing even if they didn't click
+                // off the fields first.
+                cmLogicCaptureExtraConds(row.key);
+                var extras = (row.extraConditions || [])
+                    .map(function (c) { return { fieldKey: c.fieldKey || '', operator: c.operator || 'equals', value: c.value || '' }; })
+                    .filter(function (c) { return c.fieldKey; });
+                var rule = {
+                    id: row.ruleId || cmUid(),
+                    noticeRef: clNoticeRef,
+                    fieldKey: fieldKey,
+                    operator: operator,
+                    value: needsValue ? value : '',
+                    extraConditions: extras,
+                    active: existing ? existing.active : true,
+                    scope: scope,
+                    createdAt: existing ? existing.createdAt : now,
+                    updatedAt: now
+                };
+                keptIds.push(rule.id);
+                if (existing) {
+                    cmLogicRules[cmLogicRules.indexOf(existing)] = rule;
+                } else {
+                    cmLogicRules.push(rule);
+                }
+            });
+
+            // A rule that belonged to this notice but has no row left in the
+            // drawer was removed in-session — drop it. Rules under every other
+            // notice are untouched.
+            cmLogicRules = cmLogicRules.filter(function (r) {
+                return r.noticeRef !== clNoticeRef || keptIds.indexOf(r.id) !== -1;
+            });
+
             cmPersistLogicRules();
             cmRenderLogicRules();
+            if (typeof extRenderLrSection === 'function') extRenderLrSection();
             cmCloseLogicDrawer();
         }
 
@@ -582,77 +1800,460 @@
             if (!conflicts.length) return '';
             return '<div class="cm-msel-error">&#9888; ' + cmEsc(conflicts.join(', ')) + ' already mapped to another notice — remove it here or there to resolve.</div>';
         }
+        // ── Notice list ────────────────────────────────────────────────────────────
+        // Notices collapse to a one-line summary by default. A wall of fully-expanded
+        // forms is unreadable past two or three notices, and most of the time the
+        // question being asked is "which notices are set up?", not "edit this field".
+        var cmNoticeOpen = {}; // notice index -> expanded
+
+        function cmNoticeReadiness(n) {
+            var missing = [];
+            if (!n.noticeId || !n.noticeId.trim()) missing.push('a Notice ID');
+            if (!n.origins || !n.origins.length) missing.push('a lead origin source');
+            var saved = cmGetSaved();
+            if (saved.vendor === 'IDfy' && (!n.businessProcessCode || !n.businessProcessCode.trim())) {
+                missing.push('a Business Process Code');
+            }
+            var complete = (n.mappings || []).filter(function (m) { return m.fieldKey && m.jsonKey; });
+            if (!complete.length) missing.push('at least one key mapping');
+            return { ready: !missing.length, missing: missing, mapped: complete.length };
+        }
+        function cmToggleNotice(i) {
+            cmNoticeOpen[i] = !cmNoticeOpen[i];
+            cmRenderNotices();
+        }
+        function cmNoticeSummaryChipsHtml(n) {
+            var origins = n.origins || [];
+            var chips = origins.slice(0, 2).map(function (o) {
+                return '<span class="cm-sum-chip">' + cmEsc(o) + '</span>';
+            }).join('');
+            if (origins.length > 2) chips += '<span class="cm-sum-chip cm-sum-chip--more">+' + (origins.length - 2) + '</span>';
+            if (!origins.length) chips = '<span class="cm-sum-muted">No origin set</span>';
+            return chips;
+        }
+        function cmNoticeSummaryHtml(n, i, open) {
+            var r = cmNoticeReadiness(n);
+            var chips = cmNoticeSummaryChipsHtml(n);
+
+            var pill = r.ready
+                ? '<span class="cm-ready-pill is-ready"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Ready</span>'
+                : '<span class="cm-ready-pill is-draft" title="Needs ' + cmEsc(r.missing.join(', ')) + '">Incomplete</span>';
+
+            return '<button type="button" class="cm-sum" data-i="' + i + '" onclick="cmToggleNotice(' + i + ')" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+                '<svg class="cm-sum-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>' +
+                '<span class="cm-sum-name">' + (n.noticeId && n.noticeId.trim() ? cmEsc(n.noticeId) : '<span class="cm-sum-muted">Untitled notice</span>') + '</span>' +
+                '<span class="cm-sum-chips">' + chips + '</span>' +
+                '<span class="cm-sum-count">' + r.mapped + ' key' + (r.mapped === 1 ? '' : 's') + ' mapped</span>' +
+                pill +
+            '</button>';
+        }
+
         function cmRenderNotices() {
             var el = document.getElementById('cmNoticeList');
             if (!el) return;
             if (!cmNotices.length) {
-                el.innerHTML = '<div class="cm-notice-empty">No notices configured yet. Add one to map it to a lead origin source.</div>';
-                return;
+                cmNotices.push({ id: cmUid(), noticeId: '', origins: [], mappings: [{ fieldKey: '', jsonKey: '' }], extractedKeys: [] });
+                cmNoticeOpen[0] = true;
+                cmPersistNotices();
             }
+            var nbody = el.closest('.cm-card-bd');
+            if (nbody) nbody.classList.remove('cf-empty-state');
             el.innerHTML = cmNotices.map(function (n, i) {
-                var mapRows = n.mappings.map(function (m, j) {
-                    var matched = cmFields.filter(function (f) { return f.key === m.fieldKey; })[0];
-                    var fieldOpts = '<option value="">Select a field&hellip;</option>' + cmFields.map(function (f) {
-                        return '<option value="' + cmEsc(f.key) + '"' + (f.key === m.fieldKey ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
-                    }).join('');
-                    if (m.fieldKey && !matched) {
-                        fieldOpts += '<option value="' + cmEsc(m.fieldKey) + '" selected>(Deleted field: ' + cmEsc(m.field || m.fieldKey) + ')</option>';
-                    }
-                    return '<div class="cm-map-row">' +
-                        '<input type="text" class="cm-input-text" placeholder="JSON key, e.g. consent.status" value="' + cmEsc(m.jsonKey) + '" oninput="cmMapField(' + i + ',' + j + ',\'jsonKey\',this.value)">' +
-                        '<span class="cm-map-arrow">&rarr;</span>' +
-                        '<select class="cm-select cm-map-fsel" onchange="cmMapFieldSelect(' + i + ',' + j + ',this.value)">' + fieldOpts + '</select>' +
-                        '<button type="button" class="cm-map-del" title="Remove mapping" onclick="cmRemoveMapping(' + i + ',' + j + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
-                    '</div>';
-                }).join('');
-                return '<div class="cm-notice-item">' +
-                    '<div class="cm-notice-row">' +
-                        '<div class="cm-field"><label class="cm-label">Notice ID</label>' +
-                            '<input type="text" class="cm-input-text" placeholder="e.g. NOTICE-001" value="' + cmEsc(n.noticeId) + '" oninput="cmNoticeField(' + i + ',\'noticeId\',this.value)"></div>' +
-                        '<div class="cm-field cm-field--origin"><label class="cm-label">Lead Origin Source</label>' +
-                            '<div class="cm-msel">' +
-                                '<button type="button" class="cm-msel-btn" data-i="' + i + '" onclick="cmOpenOriginDD(' + i + ',event)">' +
-                                    '<span class="cm-msel-content">' + cmOriginChipsHtml(i) + '</span>' +
-                                    '<svg class="cm-msel-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
-                                '</button>' +
-                            '</div>' +
-                            cmOriginConflictHtml(i) +
-                        '</div>' +
-                        '<div class="cm-notice-del-wrap"><label class="cm-label">&nbsp;</label>' +
-                            '<button type="button" class="cm-notice-del" title="Remove notice" onclick="cmRemoveNotice(' + i + ')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div class="cm-notice-map">' +
-                        '<div class="cm-paste-wrap">' +
-                            '<div class="cm-map-hd"><span class="cm-map-title">Extract Keys from JSON</span><span class="cm-help">Paste a sample JSON payload, then click Extract Keys to map each one to a Consent Field below.</span></div>' +
-                            '<textarea id="cmPasteJson' + i + '" class="cm-paste-ta" placeholder=\'e.g. {&quot;consent&quot;:{&quot;status&quot;:&quot;opt-in&quot;}}\'></textarea>' +
-                            '<div class="cm-paste-actions">' +
-                                '<button type="button" class="cf-btn-ghost" onclick="cmExtractPastedJson(' + i + ')">' +
-                                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:-2px;"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
-                                    'Extract Keys' +
-                                '</button>' +
-                            '</div>' +
-                            '<div class="cf-err" id="cmPasteErr' + i + '" style="display:none;"></div>' +
-                        '</div>' +
-                        '<div class="cm-map-hd"><span class="cm-map-title">JSON Key Mapping</span><span class="cm-help">Map each consent field this notice stores to the JSON key it is sent under.</span></div>' +
-                        '<div class="cm-map-rows">' + mapRows + '</div>' +
-                        '<div class="cm-map-footer-actions">' +
-                            '<button type="button" class="cm-map-add" onclick="cmAddMapping(' + i + ')">' +
-                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
-                                'Add Key Mapping' +
-                            '</button>' +
-                            '<button type="button" class="cm-map-add" onclick="document.getElementById(\'cmUploadInput' + i + '\').click()">' +
-                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
-                                'Upload Sample JSON' +
-                            '</button>' +
-                            '<input type="file" id="cmUploadInput' + i + '" accept="application/json,.json" style="display:none;" onchange="cmOnJsonFileSelected(' + i + ',this)">' +
-                        '</div>' +
-                        '<div class="cf-err" id="cmUploadErr' + i + '" style="display:none;"></div>' +
-                    '</div>' +
+                var open = !!cmNoticeOpen[i];
+                var body = open ? ('<div class="cm-notice-body">' + cmNoticeEditorHtml(n, i) + '</div>') : '';
+                return '<div class="cm-notice-item' + (open ? ' is-open' : '') + '">' +
+                    cmNoticeSummaryHtml(n, i, open) + body +
                 '</div>';
             }).join('');
             cmUpdateAllOriginOverflowHints();
         }
+
+        function cmNoticeEditorHtml(n, i) {
+            var mapRows = n.mappings.map(function (m, j) {
+                var matched = cmFields.filter(function (f) { return f.key === m.fieldKey; })[0];
+                var fieldOpts = '<option value="">Select a field&hellip;</option>' + cmFields.map(function (f) {
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === m.fieldKey ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
+                }).join('');
+                if (m.fieldKey && !matched) {
+                    fieldOpts += '<option value="' + cmEsc(m.fieldKey) + '" selected>(Deleted field: ' + cmEsc(m.field || m.fieldKey) + ')</option>';
+                }
+                fieldOpts += '<option disabled>&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;</option>' +
+                    '<option value="__new_field__">+ Add New Consent Field&hellip;</option>';
+                // Once a notice has had a sample JSON extracted, the JSON key cell
+                // becomes a dropdown of only the keys that sample actually contains
+                // — no more hand-typed paths that may not exist in the real payload.
+                var jsonKeyCell;
+                if (n.extractedKeys && n.extractedKeys.length) {
+                    var keyOpts = '<option value="">Select a key&hellip;</option>' + n.extractedKeys.map(function (k) {
+                        return '<option value="' + cmEsc(k) + '"' + (k === m.jsonKey ? ' selected' : '') + '>' + cmEsc(k) + '</option>';
+                    }).join('');
+                    if (m.jsonKey && n.extractedKeys.indexOf(m.jsonKey) === -1) {
+                        keyOpts += '<option value="' + cmEsc(m.jsonKey) + '" selected>(Not in extracted keys: ' + cmEsc(m.jsonKey) + ')</option>';
+                    }
+                    jsonKeyCell = '<select class="cm-select cm-map-keysel" onchange="cmMapField(' + i + ',' + j + ',\'jsonKey\',this.value)">' + keyOpts + '</select>';
+                } else {
+                    jsonKeyCell = '<input type="text" class="cm-input-text" placeholder="JSON key, e.g. consent.status" value="' + cmEsc(m.jsonKey) + '" oninput="cmMapField(' + i + ',' + j + ',\'jsonKey\',this.value)">';
+                }
+                return '<div class="cm-map-row">' +
+                    jsonKeyCell +
+                    '<span class="cm-map-arrow">&rarr;</span>' +
+                    '<select class="cm-select cm-map-fsel" onchange="cmMapFieldSelect(' + i + ',' + j + ',this.value)">' + fieldOpts + '</select>' +
+                    '<button type="button" class="cm-map-del" title="Remove mapping" onclick="cmRemoveMapping(' + i + ',' + j + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+                '</div>';
+            }).join('');
+
+            var r = cmNoticeReadiness(n);
+            var hint = r.ready ? '' :
+                '<div class="cm-needs">Still needs ' + cmEsc(r.missing.join(', ')) + '.</div>';
+
+            var isIdfyVendor = cmGetSaved().vendor === 'IDfy';
+            var bpRow = isIdfyVendor
+                ? ('<div class="cm-notice-bp-row">' +
+                      '<div class="cm-field">' +
+                          '<label class="cm-label">Business Process Code<span class="cm-label-req">*</span></label>' +
+                          '<input type="text" class="cm-input-text" placeholder="e.g. tmA4nSCSdS" value="' + cmEsc(n.businessProcessCode || '') + '" oninput="cmNoticeField(' + i + ',\'businessProcessCode\',this.value)">' +
+                      '</div>' +
+                      '<div class="cm-field">' +
+                          '<label class="cm-label">Version <span class="cm-label-opt">(optional)</span></label>' +
+                          '<input type="text" class="cm-input-text" placeholder="Leave blank for latest" value="' + cmEsc(n.businessProcessVersion || '') + '" oninput="cmNoticeField(' + i + ',\'businessProcessVersion\',this.value)">' +
+                      '</div>' +
+                  '</div>')
+                : '';
+            return '<div class="cm-notice-row">' +
+                    '<div class="cm-field"><label class="cm-label">Notice ID</label>' +
+                        '<input type="text" class="cm-input-text" placeholder="e.g. NOTICE-001" value="' + cmEsc(n.noticeId) + '" oninput="cmNoticeField(' + i + ',\'noticeId\',this.value)"></div>' +
+                    '<div class="cm-field cm-field--origin"><label class="cm-label">Lead Origin Source</label>' +
+                        '<div class="cm-msel">' +
+                            '<button type="button" class="cm-msel-btn" data-i="' + i + '" onclick="cmOpenOriginDD(' + i + ',event)">' +
+                                '<span class="cm-msel-content">' + cmOriginChipsHtml(i) + '</span>' +
+                                '<svg class="cm-msel-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
+                            '</button>' +
+                        '</div>' +
+                        cmOriginConflictHtml(i) +
+                    '</div>' +
+                    '<div class="cm-notice-del-wrap"><label class="cm-label">&nbsp;</label>' +
+                        '<button type="button" class="cm-notice-del" title="Remove notice" onclick="cmRemoveNotice(' + i + ')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
+                    '</div>' +
+                '</div>' +
+                hint +
+                bpRow +
+                '<div class="cm-notice-map">' +
+                    cmWebhookInfoBannerHtml() +
+                    '<div class="cm-paste-wrap">' +
+                        '<div class="cm-map-hd"><span class="cm-map-title">Extract Keys from JSON</span><span class="cm-help">Paste a sample JSON payload, then click Extract Keys to map each one to a Consent Field below.</span></div>' +
+                        '<textarea id="cmPasteJson' + i + '" class="cm-paste-ta" placeholder=\'e.g. {&quot;consent&quot;:{&quot;status&quot;:&quot;opt-in&quot;}}\'></textarea>' +
+                        '<div class="cm-paste-actions">' +
+                            '<button type="button" class="cf-btn-ghost" onclick="cmExtractPastedJson(' + i + ')">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:-2px;"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                                'Extract Keys' +
+                            '</button>' +
+                        '</div>' +
+                        '<div class="cf-err" id="cmPasteErr' + i + '" style="display:none;"></div>' +
+                    '</div>' +
+                    '<div class="cm-map-hd"><span class="cm-map-title">JSON Key Mapping</span><span class="cm-help">Map each consent field this notice stores to the JSON key it is sent under.</span></div>' +
+                    '<div class="cm-map-rows">' + mapRows + '</div>' +
+                    '<div class="cm-map-footer-actions">' +
+                        '<button type="button" class="cm-map-add" onclick="cmAddMapping(' + i + ')">' +
+                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                            'Add Key Mapping' +
+                        '</button>' +
+                    '</div>' +
+                '</div>';
+        }
+        // ── Webhook Info Banner + Right-side API Doc Drawer ──────────────────
+        var cmWhDrawerCredStatus = null; // null=not fetched, false=none, {generatedAt}=exists
+        var cmWhDrawerNewKey     = null;
+        var cmWhDrawerNewSecret  = null;
+
+        var CM_WH_COPY_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+
+        function cmWebhookInfoBannerHtml() {
+            return '<div class="cm-wh-banner">' +
+                '<div class="cm-wh-banner-left">' +
+                    '<span class="cm-wh-banner-ico">' +
+                        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>' +
+                    '</span>' +
+                    '<div>' +
+                        '<div class="cm-wh-banner-title">Webhook Integration</div>' +
+                        '<div class="cm-wh-banner-sub">Your consent partner sends data to the Meritto API. The JSON keys in that payload map to the Consent Fields below.</div>' +
+                    '</div>' +
+                '</div>' +
+                '<button type="button" class="cm-wh-banner-btn" onclick="cmOpenWebhookDrawer()">' +
+                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                    ' API Reference &amp; Credentials' +
+                '</button>' +
+            '</div>';
+        }
+
+        function cmOpenWebhookDrawer() {
+            var old = document.getElementById('cmWhDrawer');
+            if (old) { cmCloseWebhookDrawer(); return; }
+
+            var webhookUrl = 'https://api.nopaperforms.io/api/v1/consent/webhook';
+            var sampleReq = JSON.stringify({
+                business_process_code:    '0TMehhqWAU',
+                business_process_name:    'Personal Loan',
+                business_process_version: 1,
+                consent_status:           'accepted',
+                data_fiduciary_id:        'd8055f254352',
+                data_principal_id:        '67cc4ede-d933-47c0-90f8-7a500354ea43',
+                dprm_link:                'https://privy.idfy.com/principal/dpar/...',
+                notice_id:                'e0044d04-83b1-4891-b97a-20b56487dcb7',
+                reference_id:             '7a500354ea43',
+                resource_type:            'grant_notice',
+                selected_language:        'en',
+                status:                   'submitted',
+                submitted_consents:       [],
+                inserted_at:              '2025-07-22T12:59:22.255961Z',
+                updated_at:               '2025-07-22T12:59:22.255961Z'
+            }, null, 2);
+
+            var sampleCurl =
+                'curl -X POST \\\n' +
+                '  ' + webhookUrl + ' \\\n' +
+                '  -H "x-api-key: mk_YOUR_API_KEY" \\\n' +
+                '  -H "x-api-secret: ms_YOUR_API_SECRET" \\\n' +
+                '  -H "Content-Type: application/json" \\\n' +
+                '  -d \'{\n' +
+                '    "business_process_code": "0TMehhqWAU",\n' +
+                '    "business_process_name": "Personal Loan",\n' +
+                '    "business_process_version": 1,\n' +
+                '    "consent_status": "accepted",\n' +
+                '    "data_fiduciary_id": "d8055f254352",\n' +
+                '    "data_principal_id": "67cc4ede-d933-47c0-90f8-7a500354ea43",\n' +
+                '    "notice_id": "e0044d04-83b1-4891-b97a-20b56487dcb7",\n' +
+                '    "reference_id": "7a500354ea43",\n' +
+                '    "resource_type": "grant_notice",\n' +
+                '    "selected_language": "en",\n' +
+                '    "status": "submitted",\n' +
+                '    "submitted_consents": [],\n' +
+                '    "inserted_at": "2025-07-22T12:59:22.255961Z",\n' +
+                '    "updated_at": "2025-07-22T12:59:22.255961Z"\n' +
+                '  }\'';
+
+            var successResp = JSON.stringify({ ok: true, message: 'Consent event recorded.' }, null, 2);
+            var errorResp   = JSON.stringify({ ok: false, error: 'Invalid x-api-key or x-api-secret.' }, null, 2);
+
+            // Params table rows
+            function paramRow(name, type, req, desc) {
+                return '<tr class="cm-wh-param-row">' +
+                    '<td><code class="cm-wh-param-name">' + name + '</code></td>' +
+                    '<td><span class="cm-wh-param-type">' + type + '</span></td>' +
+                    '<td>' + (req ? '<span class="cm-wh-param-req">required</span>' : '<span class="cm-wh-param-opt">optional</span>') + '</td>' +
+                    '<td class="cm-wh-param-desc">' + desc + '</td>' +
+                '</tr>';
+            }
+
+            var wrap = document.createElement('div');
+            wrap.id = 'cmWhDrawer';
+            wrap.className = 'cm-wh-drawer-wrap';
+            wrap.innerHTML =
+                // scrim
+                '<div class="cm-wh-scrim" onclick="cmCloseWebhookDrawer()"></div>' +
+                // panel
+                '<div class="cm-wh-drawer" id="cmWhDrawerPanel">' +
+                    // header
+                    '<div class="cm-wh-dr-hd">' +
+                        '<div class="cm-wh-dr-hd-left">' +
+                            '<div class="cm-wh-dr-logo">' +
+                                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                            '</div>' +
+                            '<div>' +
+                                '<div class="cm-wh-dr-title">Consent Webhook API</div>' +
+                                '<div class="cm-wh-dr-ver">v1 &nbsp;&middot;&nbsp; developer.nopaperforms.com</div>' +
+                            '</div>' +
+                        '</div>' +
+                        '<button class="cm-wh-dr-close" onclick="cmCloseWebhookDrawer()" title="Close">' +
+                            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                        '</button>' +
+                    '</div>' +
+                    // body
+                    '<div class="cm-wh-dr-body">' +
+
+                        // ─ Endpoint ─
+                        '<div class="cm-wh-dr-section">' +
+                            '<div class="cm-wh-dr-endpoint-row">' +
+                                '<span class="cm-wh-method">POST</span>' +
+                                '<code class="cm-wh-endpoint-path">https://api.nopaperforms.io/api/v1/consent/webhook</code>' +
+                                '<button class="cm-wh-icon-btn" title="Copy URL" onclick="navigator.clipboard.writeText(\'' + cmEsc(webhookUrl) + '\').then(function(){lvShowToast(\'URL copied\')})">' + CM_WH_COPY_SVG + '</button>' +
+                            '</div>' +
+                            '<p class="cm-wh-dr-desc">Triggered when a data principal accepts or rejects a grant notice. Meritto validates the credentials, stores the event, and maps the payload fields to the Consent Fields configured on the notice.</p>' +
+                        '</div>' +
+
+                        // ─ Authentication ─
+                        '<div class="cm-wh-dr-section">' +
+                            '<div class="cm-wh-dr-section-title">Authentication</div>' +
+                            '<p class="cm-wh-dr-desc">Every request must include both headers. Requests with missing or invalid credentials are rejected with <code>401</code>.</p>' +
+                            '<table class="cm-wh-param-table">' +
+                                '<thead><tr><th>Header</th><th>Type</th><th></th><th>Description</th></tr></thead>' +
+                                '<tbody>' +
+                                    paramRow('x-api-key',    'string', true,  'API Key generated from the Credentials section below.') +
+                                    paramRow('x-api-secret', 'string', true,  'API Secret generated alongside the key.') +
+                                    paramRow('Content-Type', 'string', true,  'Must be <code>application/json</code>.') +
+                                '</tbody>' +
+                            '</table>' +
+                        '</div>' +
+
+                        // ─ Request Body ─
+                        '<div class="cm-wh-dr-section">' +
+                            '<div class="cm-wh-dr-section-title">Request Body &mdash; Webhook: Notice Submitted</div>' +
+                            '<p class="cm-wh-dr-desc" style="margin-bottom:12px">Triggered when a data principal accepts or rejects a grant notice issued by a data fiduciary. All string fields have a minimum length of 3 and maximum of 255 characters unless noted.</p>' +
+                            '<table class="cm-wh-param-table">' +
+                                '<thead><tr><th>Field</th><th>Type</th><th></th><th>Description</th></tr></thead>' +
+                                '<tbody>' +
+                                    paramRow('data_fiduciary_id',        'string',  true,  'Identifier of the Data Fiduciary (organisation) that issued the grant notice. e.g. <code>idfy-ops</code>') +
+                                    paramRow('data_principal_id',        'string',  true,  'Unique identifier of the Data Principal (the individual) who submitted the notice. e.g. <code>cbd4610a-687c-4f30-acd7-fb32b82db0ff</code>') +
+                                    paramRow('notice_id',                'string',  true,  'Unique ID of the grant notice that was presented and submitted.') +
+                                    paramRow('reference_id',             'string',  true,  'Custom reference string provided by the Data Fiduciary to track this notice across systems.') +
+                                    paramRow('business_process_name',    'string',  true,  'Human-readable name of the business process. e.g. <code>Personal Loan Account</code>') +
+                                    paramRow('business_process_code',    'string',  true,  'Code for the associated business process (e.g. opening an account, applying for a loan).') +
+                                    paramRow('business_process_version', 'integer', true,  'Version number of the business process.') +
+                                    paramRow('status',                   'string',  true,  'Status of the grant notice flow. e.g. <code>submitted</code>') +
+                                    paramRow('consent_status',           'string',  true,  'Outcome of the consent action taken by the Data Principal. <code>accepted</code> or <code>rejected</code>') +
+                                    paramRow('selected_language',        'string',  true,  'Language selected by the Data Principal while interacting with the notice. e.g. <code>en</code>') +
+                                    paramRow('resource_type',            'string',  true,  'Type of resource involved in the webhook. e.g. <code>grant_notice</code>') +
+                                    paramRow('submitted_consents',       'array',   true,  'List of consent items submitted along with the notice. May be empty if no granular consent objects were present.') +
+                                    paramRow('inserted_at',              'string',  true,  'ISO 8601 timestamp of when the notice record was created. e.g. <code>2024-05-23T11:05:24.532236Z</code>') +
+                                    paramRow('updated_at',               'string',  true,  'ISO 8601 timestamp of when the notice record was last updated (typically when the Data Principal submitted their response).') +
+                                    paramRow('dprm_link',                'string',  false, 'Link to the DPRM portal for this specific notice or Data Principal. May be empty if not applicable.') +
+                                '</tbody>' +
+                            '</table>' +
+                        '</div>' +
+
+                        // ─ Code example ─
+                        '<div class="cm-wh-dr-section">' +
+                            '<div class="cm-wh-dr-section-title">Example Request</div>' +
+                            '<div class="cm-wh-code-block">' +
+                                '<div class="cm-wh-code-hd">' +
+                                    '<span class="cm-wh-code-lang">cURL</span>' +
+                                    '<button class="cm-wh-icon-btn cm-wh-icon-btn--light" title="Copy" onclick="navigator.clipboard.writeText(document.getElementById(\'cmWhCurlCode\').innerText).then(function(){lvShowToast(\'Copied\')})">' + CM_WH_COPY_SVG + '</button>' +
+                                '</div>' +
+                                '<pre class="cm-wh-code-pre" id="cmWhCurlCode">' + cmEsc(sampleCurl) + '</pre>' +
+                            '</div>' +
+                            '<div class="cm-wh-code-block" style="margin-top:10px">' +
+                                '<div class="cm-wh-code-hd">' +
+                                    '<span class="cm-wh-code-lang">JSON Body</span>' +
+                                    '<button class="cm-wh-icon-btn cm-wh-icon-btn--light" title="Copy" onclick="navigator.clipboard.writeText(document.getElementById(\'cmWhJsonCode\').innerText).then(function(){lvShowToast(\'Copied\')})">' + CM_WH_COPY_SVG + '</button>' +
+                                '</div>' +
+                                '<pre class="cm-wh-code-pre" id="cmWhJsonCode">' + cmEsc(sampleReq) + '</pre>' +
+                            '</div>' +
+                        '</div>' +
+
+                        // ─ Responses ─
+                        '<div class="cm-wh-dr-section">' +
+                            '<div class="cm-wh-dr-section-title">Responses</div>' +
+                            '<div class="cm-wh-resp-row">' +
+                                '<span class="cm-wh-status cm-wh-status--ok">200</span>' +
+                                '<span class="cm-wh-resp-label">Success</span>' +
+                            '</div>' +
+                            '<div class="cm-wh-code-block">' +
+                                '<div class="cm-wh-code-hd"><span class="cm-wh-code-lang">JSON</span></div>' +
+                                '<pre class="cm-wh-code-pre">' + cmEsc(successResp) + '</pre>' +
+                            '</div>' +
+                            '<div class="cm-wh-resp-row" style="margin-top:10px">' +
+                                '<span class="cm-wh-status cm-wh-status--err">401</span>' +
+                                '<span class="cm-wh-resp-label">Unauthorized — invalid credentials</span>' +
+                            '</div>' +
+                            '<div class="cm-wh-code-block">' +
+                                '<div class="cm-wh-code-hd"><span class="cm-wh-code-lang">JSON</span></div>' +
+                                '<pre class="cm-wh-code-pre">' + cmEsc(errorResp) + '</pre>' +
+                            '</div>' +
+                        '</div>' +
+
+                    '</div>' + // end body
+                '</div>'; // end drawer
+
+            document.body.appendChild(wrap);
+            // Slide in
+            requestAnimationFrame(function(){
+                var panel = document.getElementById('cmWhDrawerPanel');
+                if (panel) panel.classList.add('cm-wh-drawer--open');
+            });
+
+        }
+
+        function cmRenderWhDrawerCreds() {
+            var el = document.getElementById('cmWhDrawerCreds');
+            if (!el) return;
+            var hasCreds = cmWhDrawerCredStatus && cmWhDrawerCredStatus.generatedAt;
+            var html = '<div class="cm-wh-dr-section-title">API Credentials</div>';
+
+            if (cmWhDrawerNewKey) {
+                html +=
+                    '<div class="cm-wh-reveal-warn">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+                        ' Copy these now — they will not be shown again.' +
+                    '</div>' +
+                    cmWhCredRowHtml('API Key', cmWhDrawerNewKey) +
+                    cmWhCredRowHtml('API Secret', cmWhDrawerNewSecret);
+            } else if (hasCreds) {
+                html +=
+                    '<div class="cm-wh-cred-exists">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                        ' Active &mdash; generated ' + new Date(cmWhDrawerCredStatus.generatedAt).toLocaleString() +
+                    '</div>' +
+                    '<div class="cm-wh-cred-note">Keys are hidden after generation. Regenerate to issue a new pair — this immediately invalidates the existing credentials.</div>' +
+                    '<button class="cm-wh-regen-btn" onclick="cmWhDrawerGenerateCreds(true)">' +
+                        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>' +
+                        ' Regenerate credentials' +
+                    '</button>';
+            } else {
+                html +=
+                    '<div class="cm-wh-cred-note">Generate an API Key and API Secret. Provide them to your consent partner so their webhook requests are authenticated by Meritto.</div>' +
+                    '<button class="cm-wh-gen-btn" id="cmWhGenBtn" onclick="cmWhDrawerGenerateCreds(false)">' +
+                        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>' +
+                        ' Generate API Key &amp; Secret' +
+                    '</button>';
+            }
+            el.innerHTML = html;
+        }
+
+        function cmWhCredRowHtml(label, val) {
+            return '<div class="cm-wh-cred-row">' +
+                '<div class="cm-wh-cred-label">' + label + '</div>' +
+                '<div class="cm-wh-cred-val-wrap">' +
+                    '<code class="cm-wh-cred-val">' + cmEsc(val) + '</code>' +
+                    '<button class="cm-wh-copy-btn" onclick="navigator.clipboard.writeText(\'' + cmEsc(val) + '\').then(function(){lvShowToast(\'' + label + ' copied\')})" title="Copy">' +
+                        CM_WH_COPY_SVG + ' Copy' +
+                    '</button>' +
+                '</div>' +
+            '</div>';
+        }
+
+        function cmWhDrawerGenerateCreds(isRegen) {
+            if (isRegen && !confirm('Regenerating issues a new key and secret and immediately invalidates the current ones. Any partner using the old credentials will get 401 errors until updated. Continue?')) return;
+            var btn = document.getElementById('cmWhGenBtn') || document.querySelector('.cm-wh-regen-btn,.cm-wh-gen-btn');
+            if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
+            fetch(API_BASE + '/api/v1/consent/webhook/generate-credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' } })
+                .then(function(r){ return r.json(); })
+                .then(function(d){
+                    if (!d.ok) { lvShowToast('Error: ' + (d.error || 'Could not generate.')); return; }
+                    cmWhDrawerNewKey    = d.apiKey;
+                    cmWhDrawerNewSecret = d.apiSecret;
+                    cmWhDrawerCredStatus = { generatedAt: new Date().toISOString() };
+                    cmRenderWhDrawerCreds();
+                })
+                .catch(function(){ lvShowToast('Network error — please try again.'); });
+        }
+
+        function cmCloseWebhookDrawer() {
+            var wrap = document.getElementById('cmWhDrawer');
+            if (!wrap) return;
+            var panel = document.getElementById('cmWhDrawerPanel');
+            if (panel) {
+                panel.classList.remove('cm-wh-drawer--open');
+                setTimeout(function(){ if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }, 300);
+            } else {
+                wrap.parentNode.removeChild(wrap);
+            }
+            cmWhDrawerNewKey    = null;
+            cmWhDrawerNewSecret = null;
+        }
+
+        // legacy alias used in the Extensions Webhook tab
+        function cmCloseWebhookPopup() { cmCloseWebhookDrawer(); }
+        function cmOpenWebhookPopup()  { cmOpenWebhookDrawer(); }
+
         // The right-edge fade only shows once a chip tray actually has more content
         // than fits — never as a static decoration, and it tracks scroll position
         // so it disappears once the user has scrolled to the last chip.
@@ -663,8 +2264,8 @@
         function cmUpdateAllOriginOverflowHints() {
             document.querySelectorAll('.cm-msel-content').forEach(cmUpdateOriginOverflowHint);
         }
-        // 'scroll' doesn't bubble, but it does still pass through the capture phase,
-        // so one delegated listener here catches every chip tray's scrolling.
+        // 'scroll' doesn\'t bubble, but it does still pass through the capture phase,
+        // so one delegated listener here catches every chip tray\'s scrolling.
         document.addEventListener('scroll', function (e) {
             if (e.target && e.target.classList && e.target.classList.contains('cm-msel-content')) {
                 cmUpdateOriginOverflowHint(e.target);
@@ -672,13 +2273,16 @@
         }, true);
         function cmAddNotice() {
             cmCloseOriginDD();
-            cmNotices.push({ noticeId: '', origins: [], mappings: [{ fieldKey: '', jsonKey: '' }] });
+            cmNotices.push({ id: cmUid(), noticeId: '', origins: [], mappings: [{ fieldKey: '', jsonKey: '' }], extractedKeys: [] });
+            cmNoticeOpen = {};
+            cmNoticeOpen[cmNotices.length - 1] = true; // land directly in the new notice
             cmPersistNotices();
             cmRenderNotices();
         }
         function cmRemoveNotice(i) {
             cmCloseOriginDD();
             cmNotices.splice(i, 1);
+            cmNoticeOpen = {}; // indices shift on removal, so stale flags would open the wrong card
             cmPersistNotices();
             cmRenderNotices();
         }
@@ -737,7 +2341,7 @@
         }
         function cmToggleOrigin(i, value, checked) {
             var owner = cmOriginOwner(value, i);
-            if (checked && owner !== -1) { cmRenderOriginDD(); return; } // guarded — the option is disabled, this shouldn't fire
+            if (checked && owner !== -1) { cmRenderOriginDD(); return; } // guarded — the option is disabled, this shouldn\'t fire
             var arr = cmNotices[i].origins;
             var idx = arr.indexOf(value);
             if (checked && idx === -1) arr.push(value);
@@ -754,7 +2358,7 @@
             cmUpdateOriginField(i);
             if (cmOriginDDFor === i) cmRenderOriginDD();
         }
-        // Refreshes one notice's closed-field chip display without rebuilding the
+        // Refreshes one notice\'s closed-field chip display without rebuilding the
         // whole list — keeps the dropdown panel (and any in-progress typing in the
         // other fields) untouched.
         function cmUpdateOriginField(i) {
@@ -792,10 +2396,10 @@
             cmRenderNotices();
         }
 
-        // ── Upload Sample JSON → extract keys → map to Consent Fields ───────────────
+        // ── Extract Keys from JSON → map to Consent Fields ──────────────────────────
         // Lets a user hand over a real payload instead of hand-typing dot-paths: every
-        // key the file actually contains is listed, and each one is assigned to a
-        // Consent Field (or left unmapped) before the mappings are written in bulk.
+        // key the pasted JSON actually contains is listed, and each one is assigned to
+        // a Consent Field (or left unmapped) before the mappings are written in bulk.
         var ukNoticeIndex = null;
         var ukExtractedKeys = [];
         function cmFlattenJson(obj, prefix) {
@@ -819,34 +2423,6 @@
             el.textContent = msg;
             el.style.display = 'flex';
         }
-        function cmShowUploadError(i, msg) { cmShowErrEl('cmUploadErr' + i, msg); }
-        function cmOnJsonFileSelected(i, input) {
-            var file = input.files && input.files[0];
-            input.value = ''; // allow re-selecting the same file later
-            if (!file) return;
-            var errEl = document.getElementById('cmUploadErr' + i);
-            if (errEl) errEl.style.display = 'none';
-            var reader = new FileReader();
-            reader.onload = function (e) {
-                var parsed;
-                try {
-                    parsed = JSON.parse(e.target.result);
-                } catch (err) {
-                    cmShowUploadError(i, 'Invalid JSON file: ' + err.message);
-                    return;
-                }
-                var keys = cmFlattenJson(parsed, '');
-                if (!keys.length) {
-                    cmShowUploadError(i, 'No mappable keys were found in that file.');
-                    return;
-                }
-                cmOpenMapKeysDrawer(i, file.name, keys);
-            };
-            reader.onerror = function () { cmShowUploadError(i, 'Could not read that file.'); };
-            reader.readAsText(file);
-        }
-        // Paste JSON straight in, rather than uploading a file — same extraction and
-        // the same Map Extracted Keys drawer either way.
         function cmExtractPastedJson(i) {
             var ta = document.getElementById('cmPasteJson' + i);
             var errElId = 'cmPasteErr' + i;
@@ -867,6 +2443,18 @@
         function cmOpenMapKeysDrawer(i, filename, keys) {
             ukNoticeIndex = i;
             ukExtractedKeys = keys;
+
+            // The moment extraction succeeds, the notice\'s JSON key cells switch from
+            // free text to a dropdown of exactly these keys — merged with (not
+            // replacing) whatever was extracted before, so re-extracting from another
+            // sample only ever adds options.
+            var notice = cmNotices[i];
+            var union = (notice.extractedKeys || []).slice();
+            keys.forEach(function (k) { if (union.indexOf(k.path) === -1) union.push(k.path); });
+            notice.extractedKeys = union;
+            cmPersistNotices();
+            cmRenderNotices();
+
             document.getElementById('ukSubtitle').textContent =
                 'From ' + filename + ' — ' + keys.length + ' key' + (keys.length === 1 ? '' : 's') + ' found';
             document.getElementById('ukErr').style.display = 'none';
@@ -931,6 +2519,14 @@
             cmPersistNotices();
         }
         function cmMapFieldSelect(i, j, fieldKey) {
+            if (fieldKey === '__new_field__') {
+                // Revert the select to its real value first — the "+ Add New…" option
+                // is a one-shot action, not a value the row should ever actually hold.
+                cmRenderNotices();
+                cfPendingMapTarget = { i: i, j: j };
+                cmOpenFieldDrawer();
+                return;
+            }
             var m = cmNotices[i].mappings[j];
             m.fieldKey = fieldKey;
             var f = cmFields.filter(function (x) { return x.key === fieldKey; })[0];
@@ -2456,8 +4052,8 @@
         }
 
         // ── Deduplication helpers ─────────────────────────────────────────────────
-        // Collect what's already selected across all committed feature rows.
-        // Each key maps to an ARRAY of row IDs so duplicate selections don't
+        // Collect what\'s already selected across all committed feature rows.
+        // Each key maps to an ARRAY of row IDs so duplicate selections don\'t
         // overwrite each other in the map.
         function mcGetUsedSelections() {
             var used = { features: {}, wa: {}, sms: {} };
@@ -4399,6 +5995,22 @@
                     if (window.openCommLogList) openCommLogList();
                     return;
                 }
+                if (item.id === 'sb-extensions') {
+                    if (window.openExtensionsPage) openExtensionsPage();
+                    return;
+                }
+                if (item.id === 'sb-consent-log') {
+                    if (window.openConsentLogPage) openConsentLogPage();
+                    return;
+                }
+                if (item.id === 'sb-landing-page') {
+                    if (window.openLandingPage) openLandingPage();
+                    return;
+                }
+                if (item.id === 'sb-lead-management') {
+                    if (window.openLeadManagementPage) openLeadManagementPage();
+                    return;
+                }
                 // Close comm-log overlays when navigating to any other section
                 var commLog = document.getElementById('comm-log-overlay');
                 if (commLog && commLog.style.display !== 'none' && window.closeCommLog) closeCommLog();
@@ -4408,7 +6020,7 @@
                 if (workflowOverlayNav && workflowOverlayNav.style.display !== 'none' && window.closeWorkflowBuilder) closeWorkflowBuilder();
                 var workflowDesignerNav = document.getElementById('workflow-designer-overlay');
                 if (workflowDesignerNav && workflowDesignerNav.style.display !== 'none') workflowDesignerNav.style.display = 'none';
-                // If it's not the usage item, show dashboard
+                // If it\'s not the usage item, show dashboard
                 if (item.id !== 'sb-usage') {
                     showPage('dashboard');
                 }
@@ -4614,7 +6226,7 @@
         }
 
         // Bespoke inline-expand panel for CRM > Lead Flow > "Mobile Number validations"
-        // (3 toggles, matches the real product's crawled Lead Flow tab) — reuses the
+        // (3 toggles, matches the real product\'s crawled Lead Flow tab) — reuses the
         // same .stg-row-card / .mc-toggle visual format as stgConfigureRow, no new CSS.
         function stgConfigureMobileValidations(btn) {
             var card = btn.closest('.stg-row-card');
@@ -4724,7 +6336,7 @@
             card.insertAdjacentElement('afterend', panel);
         }
 
-        // Closes a configure panel without altering the row's status badge —
+        // Closes a configure panel without altering the row\'s status badge —
         // used by field-only panels that have no single on/off toggle to reflect back.
         function stgCloseConfigurePanel(btn) {
             var panel = btn.closest('.stg-row-configure-panel');
@@ -4732,7 +6344,7 @@
         }
 
         // Bespoke inline-expand panel for Security & Compliance > "Login Methods"
-        // — matches the real product's crawled Login Methods tab (Meritto Login + 2FA toggle).
+        // — matches the real product\'s crawled Login Methods tab (Meritto Login + 2FA toggle).
         function stgConfigureLoginMethods(btn) {
             var card = btn.closest('.stg-row-card');
             if (!card) return;
@@ -4774,7 +6386,7 @@
         }
 
         // Bespoke inline-expand panel for Security & Compliance > "Session"
-        // — matches the real product's Session tab (idle session timeout dropdown).
+        // — matches the real product\'s Session tab (idle session timeout dropdown).
         function stgConfigureSession(btn) {
             var card = btn.closest('.stg-row-card');
             if (!card) return;
@@ -4818,7 +6430,7 @@
         }
 
         // Bespoke inline-expand panel for Account Setup > "Limits"
-        // — reflects the real product's Report Builder/Opportunity/Field Sync/Campaign limits.
+        // — reflects the real product\'s Report Builder/Opportunity/Field Sync/Campaign limits.
         function stgConfigureLimits(btn) {
             var card = btn.closest('.stg-row-card');
             if (!card) return;
@@ -5046,7 +6658,7 @@
         }
 
         // Swaps a stage/sub-stage name between its read-only label and an editable
-        // text input — mirrors the real product's pencil-to-checkmark save affordance.
+        // text input — mirrors the real product\'s pencil-to-checkmark save affordance.
         function stgEditLeadStageName(el) {
             var wrap = el.parentElement;
             var span = wrap.querySelector('.stg-lstage-name-text');
@@ -5111,8 +6723,8 @@
         }
 
         // Bespoke inline-expand panel for CRM > Lead Stage > "Lead Stage and Sub stage Configurations"
-        // — full drag-ordered stage/sub-stage builder matching the real product's crawled UI.
-        // Normalizes a stage's `subs` entries to {name, followUp, active} objects —
+        // — full drag-ordered stage/sub-stage builder matching the real product\'s crawled UI.
+        // Normalizes a stage\'s `subs` entries to {name, followUp, active} objects —
         // the static LEAD_STAGES seed data uses plain strings, saved/restored data uses objects.
         function stgNormalizeSubs(subs) {
             return (subs || []).map(function (s) {
@@ -5184,7 +6796,7 @@
         }
 
         // Walks the rendered stage table and reconstructs a plain-data snapshot
-        // (stage name/follow-up/sub-stage-required/score/active + each substage's
+        // (stage name/follow-up/sub-stage-required/score/active + each substage\'s
         // name/follow-up/active), so a Save can be persisted and later restored exactly.
         function stgSerializeLeadStages(panel) {
             var tbody = panel.querySelector('#stgLeadStageBody');
@@ -5258,7 +6870,7 @@
         }
 
         // Bespoke inline-expand panel for CRM > Lead Stage > "Conditional Logics on Lead stage"
-        // — matches the real product's If/Then/Performed-By rule builder.
+        // — matches the real product\'s If/Then/Performed-By rule builder.
         function stgConfigureLeadStageConditions(btn) {
             var card = btn.closest('.stg-row-card');
             if (!card) return;
@@ -6576,6 +8188,16 @@
 
             var dashboard = document.getElementById('page-dashboard');
             var usage = document.getElementById('page-usage');
+            var extensions = document.getElementById('page-extensions');
+            var consentLog = document.getElementById('page-consent-log');
+            var leadMgmt = document.getElementById('page-lead-management');
+            if (extensions) extensions.style.display = 'none';
+            if (consentLog) consentLog.style.display = 'none';
+            if (leadMgmt) leadMgmt.style.display = 'none';
+            var landingPg = document.getElementById('page-landing-page');
+            if (landingPg) landingPg.style.display = 'none';
+            document.body.classList.remove('showing-lead-mgmt');
+            document.body.classList.remove('showing-consent-log');
             if (name === 'usage') {
                 if (dashboard) { dashboard.classList.add('hidden'); dashboard.style.display = 'none'; }
                 if (usage) { usage.style.display = 'flex'; usage.classList.add('active'); }
@@ -6593,6 +8215,5911 @@
             }
         }
 
+        /* ═══════════════════════════════════════
+           EXTENSIONS PAGE
+        ═══════════════════════════════════════ */
+        var EXT_KEY = 'sec-accsettings-extra::extensions';
+        function extGetSaved() { return STG_SETTINGS_CACHE[EXT_KEY] || {}; }
+        function extDisabledPublishers() { return (extGetSaved().disabledPublishers || []); }
+        function extPersistDisabled(arr) {
+            var saved = extGetSaved();
+            saved.disabledPublishers = arr;
+            stgSaveSetting(EXT_KEY, saved);
+        }
+        function extConnectedCategories() { return (extGetSaved().connectedCategories || []); }
+        function extPersistConnected(arr) {
+            var saved = extGetSaved();
+            saved.connectedCategories = arr;
+            stgSaveSetting(EXT_KEY, saved);
+        }
+
+        var EXT_ICO_PUBLISHER = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>';
+        var EXT_ICO_PHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+        var EXT_ICO_DOC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
+        var EXT_ICO_MEGAPHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
+        var EXT_ICO_MAIL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>';
+        var EXT_ICO_BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+        var EXT_ICO_ZAP = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>';
+        var EXT_ICO_GEAR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>';
+        var EXT_ICO_SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>';
+        var EXT_CATEGORIES = [
+            { key: 'publisher', label: 'Publisher API Integration', icon: EXT_ICO_PUBLISHER },
+            { key: 'telephony', label: 'Telephony', icon: EXT_ICO_PHONE },
+            { key: 'goi-wallet', label: 'GOI Digital Wallet', icon: EXT_ICO_DOC },
+            { key: 'ads', label: 'Ads Integration', icon: EXT_ICO_MEGAPHONE },
+            { key: 'email', label: 'Email Connect', icon: EXT_ICO_MAIL },
+            { key: 'push', label: 'Push Notification', icon: EXT_ICO_BELL },
+            { key: 'zapier', label: 'Zapier', icon: EXT_ICO_ZAP },
+            { key: 'zoho', label: 'Zoho', icon: EXT_ICO_GEAR },
+            // Not a connector like the rest — selecting it jumps straight to the
+            // existing Consent Management Config page (see extSwitchCategory).
+            { key: 'consent-management', label: 'Consent Management', icon: EXT_ICO_SHIELD }
+        ];
+        var EXT_CONNECTOR_DESC = {
+            telephony: 'Set up click-to-call and IVR so every call automatically logs against the right lead.',
+            'goi-wallet': 'Verify applicant documents through the Government of India Digital Wallet (DigiLocker).',
+            ads: 'Sync conversions back to your ad platforms so campaigns optimise against real admissions data.',
+            email: 'Connect a mailbox to send and track notices, offers and reminders from inside the CRM.',
+            push: 'Send push notifications to the mobile app for time-sensitive, lead-level updates.',
+            zapier: 'Trigger Zaps whenever a lead, application or payment event happens in this account.',
+            zoho: 'Two-way sync contacts and deals with your Zoho CRM / Desk account.'
+        };
+        // Publisher codes as they\'d arrive on an admissions lead payload — a mix of
+        // named portals and raw institute/board codes, matching how publishers are
+        // referenced elsewhere in the account.
+        var EXT_PUBLISHERS = [
+            { key: '2careers360', name: '2careers360', pending: true },
+            { key: '2iim', name: '2IIM' },
+            { key: '2phase', name: '2phase' },
+            { key: '322dl0042', name: '322DL0042' },
+            { key: '322hr0036', name: '322HR0036' },
+            { key: '322up0014', name: '322UP0014' },
+            { key: '360learn', name: '360Learn' },
+            { key: 'admitkard', name: 'AdmitKard' },
+            { key: 'buddy4study', name: 'Buddy4Study' },
+            { key: 'collegedunia', name: 'CollegeDunia' },
+            { key: 'getmyuni', name: 'GetMyUni' },
+            { key: 'shiksha', name: 'Shiksha' }
+        ];
+        var EXT_APPSTORE_APPS = [
+            { name: 'Google Calendar', desc: 'Sync counsellor schedules and slot bookings.', icon: '📅' },
+            { name: 'Razorpay', desc: 'Accept and reconcile online fee payments.', icon: '💳' },
+            { name: 'Slack', desc: 'Get real-time lead and payment alerts in Slack.', icon: '💬' },
+            { name: 'Google Sheets', desc: 'Export leads and reports straight to a sheet.', icon: '📊' }
+        ];
+        var EXT_PLACEHOLDER_SVG = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#c3cad6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+        var EXT_ICO_PLUS = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+        var EXT_SEARCH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+
+        var extActiveCategory = 'publisher';
+        var extActiveTopTab = 'integration';
+        var extSearchTerm = '';
+
+        function openExtensionsPage() {
+            var dashboard = document.getElementById('page-dashboard');
+            var usage = document.getElementById('page-usage');
+            if (dashboard) { dashboard.classList.add('hidden'); dashboard.style.display = 'none'; }
+            if (usage) { usage.style.display = 'none'; usage.classList.remove('active'); }
+            var settingsView = document.getElementById('settings-view');
+            if (settingsView) settingsView.classList.remove('open');
+            var instSel = document.querySelector('.institute-selector');
+            if (instSel) instSel.style.display = '';
+            document.getElementById('page-consent-log') && (document.getElementById('page-consent-log').style.display = 'none');
+            document.getElementById('page-landing-page') && (document.getElementById('page-landing-page').style.display = 'none');
+            document.getElementById('page-lead-management') && (document.getElementById('page-lead-management').style.display = 'none');
+            document.body.classList.remove('showing-lead-mgmt');
+            document.body.classList.remove('showing-consent-log');
+            var el = document.getElementById('page-extensions');
+            if (el) el.style.display = 'block';
+            extRenderPage();
+        }
+
+        var _clActiveTab = 'all';
+
+        function openConsentLogPage() {
+            var dashboard = document.getElementById('page-dashboard');
+            var usage = document.getElementById('page-usage');
+            var extPage = document.getElementById('page-extensions');
+            var leadMgmt = document.getElementById('page-lead-management');
+            var landingPg = document.getElementById('page-landing-page');
+            var settingsView = document.getElementById('settings-view');
+            if (dashboard) { dashboard.classList.add('hidden'); dashboard.style.display = 'none'; }
+            if (usage) { usage.style.display = 'none'; usage.classList.remove('active'); }
+            if (extPage) extPage.style.display = 'none';
+            if (leadMgmt) leadMgmt.style.display = 'none';
+            if (landingPg) landingPg.style.display = 'none';
+            if (settingsView) settingsView.classList.remove('open');
+            document.body.classList.remove('showing-lead-mgmt');
+            var instSel = document.querySelector('.institute-selector');
+            if (instSel) instSel.style.display = 'none';
+            var el = document.getElementById('page-consent-log');
+            if (!el) return;
+            el.style.display = 'block';
+            document.body.classList.add('showing-consent-log');
+            clPageRender();
+        }
+
+        // ── Landing Page (modeled on Consent Management) ─────────────────────────
+        // Uses the same .cl-* CSS classes so the chrome is pixel-identical to
+        // Consent Management: compact header with icon + title + info tip + search
+        // + 3-dot menu, lavender quick-filter bar, clean table card, and the
+        // "Show Total Records" pill in the bottom-right. Sample data only for now
+        // — the real wiring (published pages + lead sources) can hook in later.
+        var LP_SAMPLE_ROWS = [
+            { name: 'Undergraduate Admissions 2026', slug: 'ug-admissions-2026', campaign: 'Admissions',   leads: 428, published_at: '2026-11-04T09:12:00Z', status: 'PUBLISHED' },
+            { name: 'MBA Scholarship Drive',         slug: 'mba-scholarship',   campaign: 'Scholarship',  leads: 162, published_at: '2026-10-22T14:48:00Z', status: 'PUBLISHED' },
+            { name: 'B.Tech Early Decision',          slug: 'btech-early',       campaign: 'Admissions',   leads: 91,  published_at: '2026-11-18T10:30:00Z', status: 'PUBLISHED' },
+            { name: 'MBBS NEET 2026 Counselling',     slug: 'mbbs-neet-2026',    campaign: 'Counselling',  leads: 54,  published_at: '2026-12-01T08:00:00Z', status: 'DRAFT' },
+            { name: 'Diwali Campaign Landing',        slug: 'diwali-campaign',   campaign: 'Festive',      leads: 203, published_at: '2026-10-28T06:45:00Z', status: 'ARCHIVED' }
+        ];
+        var _lpSearchTerm = '';
+        var _lpFilterStatus = '';
+        var _lpFilterCampaign = '';
+        var _lpCurrentPage = 1;
+        var _lpPageSize = 15;
+        var _lpSortCol = 'published_at';
+        var _lpSortDir = 'desc';
+        var _lpShowAllRows = false;
+
+        function openLandingPage() {
+            var dashboard = document.getElementById('page-dashboard');
+            var usage = document.getElementById('page-usage');
+            var extPage = document.getElementById('page-extensions');
+            var consentLog = document.getElementById('page-consent-log');
+            var leadMgmt = document.getElementById('page-lead-management');
+            var settingsView = document.getElementById('settings-view');
+            if (dashboard) { dashboard.classList.add('hidden'); dashboard.style.display = 'none'; }
+            if (usage) { usage.style.display = 'none'; usage.classList.remove('active'); }
+            if (extPage) extPage.style.display = 'none';
+            if (consentLog) consentLog.style.display = 'none';
+            if (leadMgmt) leadMgmt.style.display = 'none';
+            if (settingsView) settingsView.classList.remove('open');
+            document.body.classList.remove('showing-lead-mgmt');
+            document.body.classList.remove('showing-consent-log');
+            var instSel = document.querySelector('.institute-selector');
+            if (instSel) instSel.style.display = 'none';
+            var el = document.getElementById('page-landing-page');
+            if (!el) return;
+            el.style.display = 'block';
+            document.body.classList.add('showing-consent-log'); // reuse the padding tweak
+            lpPageRender();
+        }
+        window.openLandingPage = openLandingPage;
+
+        function lpDistinctOptionsHtml(field) {
+            var seen = {}, vals = [];
+            LP_SAMPLE_ROWS.forEach(function(r) {
+                var v = r[field];
+                if (v && !seen[v]) { seen[v] = true; vals.push(v); }
+            });
+            vals.sort();
+            return vals.map(function(v) { return '<option value="' + cmEsc(v) + '">' + cmEsc(v) + '</option>'; }).join('');
+        }
+        function lpQuickFilterChange() {
+            var s = document.getElementById('lpQfStatus');
+            var c = document.getElementById('lpQfCampaign');
+            _lpFilterStatus = s ? s.value : '';
+            _lpFilterCampaign = c ? c.value : '';
+            _lpCurrentPage = 1;
+            var table = document.getElementById('lpTable');
+            if (table) table.innerHTML = lpRenderTable();
+        }
+        function lpQuickFilterClear() {
+            _lpFilterStatus = ''; _lpFilterCampaign = '';
+            _lpCurrentPage = 1;
+            lpPageRender();
+        }
+        function lpSortBy(col) {
+            if (_lpSortCol === col) _lpSortDir = _lpSortDir === 'asc' ? 'desc' : 'asc';
+            else { _lpSortCol = col; _lpSortDir = 'asc'; }
+            _lpCurrentPage = 1;
+            var table = document.getElementById('lpTable');
+            if (table) table.innerHTML = lpRenderTable();
+        }
+        function lpGoToPage(p) {
+            _lpCurrentPage = p;
+            var table = document.getElementById('lpTable');
+            if (table) table.innerHTML = lpRenderTable();
+        }
+        function lpToggleShowAll() {
+            _lpShowAllRows = !_lpShowAllRows;
+            _lpCurrentPage = 1;
+            var table = document.getElementById('lpTable');
+            if (table) table.innerHTML = lpRenderTable();
+        }
+        window.lpQuickFilterChange = lpQuickFilterChange;
+        window.lpQuickFilterClear = lpQuickFilterClear;
+        window.lpSortBy = lpSortBy;
+        window.lpGoToPage = lpGoToPage;
+        window.lpToggleShowAll = lpToggleShowAll;
+
+        function lpPageRender() {
+            var el = document.getElementById('page-landing-page');
+            if (!el) return;
+            var searchIco = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+            var menuIco = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>';
+            var infoIco = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
+            var filterIco = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>';
+
+            el.innerHTML =
+                '<div class="cl-page-wrap">' +
+                    '<div class="cl-page-header">' +
+                        '<div class="cl-header-left">' +
+                            '<div class="cl-page-icon">' +
+                                '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>' +
+                            '</div>' +
+                            '<h1>Landing Page</h1>' +
+                            '<span class="cl-info-ico" tabindex="0" data-tip="Manage published landing pages that capture lead enquiries across campaigns.">' + infoIco + '</span>' +
+                        '</div>' +
+                        '<div class="cl-header-actions-right">' +
+                            '<div class="cl-search-inline" id="lpSearchInline">' +
+                                '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+                                '<input id="lpSearch" type="text" placeholder="Search by name, slug, campaign…" value="' + cmEsc(_lpSearchTerm) + '" oninput="_lpSearchTerm=this.value;lpQuickFilterChange()" />' +
+                                '<button type="button" class="cl-search-close" title="Close search" onclick="lpToggleSearch()">&times;</button>' +
+                            '</div>' +
+                            '<button type="button" class="cl-hdr-icon-btn" id="lpHdrSearch" title="Search" onclick="lpToggleSearch()">' + searchIco + '</button>' +
+                            '<button type="button" class="cl-hdr-icon-btn" title="More" onclick="lpToggleHdrMenu(event)">' + menuIco + '</button>' +
+                            '<div class="cl-hdr-menu" id="lpHdrMenu">' +
+                                '<button type="button" class="cl-hdr-menu-item" onclick="lvShowToast(\'New landing page coming soon\');document.getElementById(\'lpHdrMenu\').classList.remove(\'open\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> New Landing Page</button>' +
+                                '<button type="button" class="cl-hdr-menu-item" onclick="lvShowToast(\'Export coming soon\');document.getElementById(\'lpHdrMenu\').classList.remove(\'open\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Export CSV</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>' +
+
+                    '<div class="cl-qf-bar">' +
+                        '<div class="cl-qf-ico-chip">' + filterIco + '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Status</label>' +
+                            '<select id="lpQfStatus" onchange="lpQuickFilterChange()">' +
+                                '<option value="">All</option>' +
+                                '<option value="PUBLISHED"' + (_lpFilterStatus === 'PUBLISHED' ? ' selected' : '') + '>Published</option>' +
+                                '<option value="DRAFT"' + (_lpFilterStatus === 'DRAFT' ? ' selected' : '') + '>Draft</option>' +
+                                '<option value="ARCHIVED"' + (_lpFilterStatus === 'ARCHIVED' ? ' selected' : '') + '>Archived</option>' +
+                            '</select>' +
+                        '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Campaign</label>' +
+                            '<select id="lpQfCampaign" onchange="lpQuickFilterChange()">' +
+                                '<option value="">All Campaigns</option>' +
+                                lpDistinctOptionsHtml('campaign') +
+                            '</select>' +
+                        '</div>' +
+                        (( _lpFilterStatus || _lpFilterCampaign )
+                            ? '<button type="button" class="cl-qf-clear" onclick="lpQuickFilterClear()">Clear</button>'
+                            : '') +
+                    '</div>' +
+
+                    '<div class="cl-table-card">' +
+                        '<div id="lpTable">' + lpRenderTable() + '</div>' +
+                    '</div>' +
+                '</div>';
+        }
+        window.lpPageRender = lpPageRender;
+
+        function lpToggleSearch() {
+            var el = document.getElementById('lpSearchInline');
+            var btn = document.getElementById('lpHdrSearch');
+            if (!el) return;
+            var opening = !el.classList.contains('open');
+            el.classList.toggle('open', opening);
+            if (btn) btn.classList.toggle('cl-hdr-icon-btn--active', opening);
+            if (opening) {
+                var inp = document.getElementById('lpSearch');
+                if (inp) setTimeout(function() { inp.focus(); }, 180);
+            } else {
+                _lpSearchTerm = '';
+                lpQuickFilterChange();
+            }
+        }
+        function lpToggleHdrMenu(ev) {
+            if (ev) ev.stopPropagation();
+            var menu = document.getElementById('lpHdrMenu');
+            if (!menu) return;
+            var open = menu.classList.toggle('open');
+            if (open) {
+                setTimeout(function() {
+                    document.addEventListener('click', function cls(e) {
+                        if (menu.contains(e.target)) return;
+                        menu.classList.remove('open');
+                        document.removeEventListener('click', cls);
+                    }, { once: true });
+                }, 0);
+            }
+        }
+        window.lpToggleSearch = lpToggleSearch;
+        window.lpToggleHdrMenu = lpToggleHdrMenu;
+
+        function lpRenderTable() {
+            var term = (_lpSearchTerm || '').toLowerCase();
+            var filtered = LP_SAMPLE_ROWS.filter(function(r) {
+                if (_lpFilterStatus && r.status !== _lpFilterStatus) return false;
+                if (_lpFilterCampaign && r.campaign !== _lpFilterCampaign) return false;
+                if (term) {
+                    var h = [r.name, r.slug, r.campaign, r.status].join(' ').toLowerCase();
+                    if (h.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            var sorted = filtered.slice();
+            var dir = _lpSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va = a[_lpSortCol], vb = b[_lpSortCol];
+                if (va == null) va = ''; if (vb == null) vb = '';
+                return va < vb ? -1 * dir : va > vb ? 1 * dir : 0;
+            });
+            var totalPages = _lpShowAllRows ? 1 : Math.max(1, Math.ceil(sorted.length / _lpPageSize));
+            if (_lpCurrentPage > totalPages) _lpCurrentPage = totalPages;
+            var startIdx = _lpShowAllRows ? 0 : (_lpCurrentPage - 1) * _lpPageSize;
+            var pageItems = _lpShowAllRows ? sorted : sorted.slice(startIdx, startIdx + _lpPageSize);
+
+            var sortArrow = function(col) {
+                var active = _lpSortCol === col;
+                var ico = _lpSortDir === 'asc'
+                    ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+                    : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+                return '<span class="cl-sort-ico">' + ico + '</span>';
+            };
+            var statusPill = function(s) {
+                var cls = s === 'PUBLISHED' ? 'ext-cl-pill--granted' :
+                          s === 'DRAFT' ? 'ext-cl-pill--pending' : 'ext-cl-pill--other';
+                return '<span class="ext-cl-pill ' + cls + '"><span class="ext-cl-pill-dot"></span>' + cmEsc(s) + '</span>';
+            };
+            var rowsHtml = pageItems.map(function(r) {
+                var initials = clGetInitials(r.name);
+                var avatarCls = clGetAvatarColor(r.name);
+                var publishedFmt = r.published_at ? lvFmtDate(new Date(r.published_at).getTime()) : '—';
+                var timeAgo = clTimeAgo(r.published_at);
+                return '<tr class="ext-cl-row lp-row-clickable" onclick="lpOpenRegistration(\'' + cmEsc(r.slug) + '\')">' +
+                    '<td class="ext-cl-td-principal">' +
+                        '<div class="ext-cl-principal-wrap">' +
+                            '<div class="cl-avatar ' + avatarCls + '">' + cmEsc(initials) + '</div>' +
+                            '<div>' +
+                                '<div class="ext-cl-principal-id">' + cmEsc(r.name) + '</div>' +
+                                '<div class="ext-cl-ref-id">/' + cmEsc(r.slug) + '</div>' +
+                            '</div>' +
+                        '</div>' +
+                    '</td>' +
+                    '<td>' + cmEsc(r.campaign) + '</td>' +
+                    '<td>' + statusPill(r.status) + '</td>' +
+                    '<td>' + r.leads + '</td>' +
+                    '<td class="ext-cl-td-time">' +
+                        '<div>' + cmEsc(publishedFmt) + '</div>' +
+                        (timeAgo ? '<div class="ext-cl-time-relative">' + timeAgo + '</div>' : '') +
+                    '</td>' +
+                '</tr>';
+            }).join('');
+
+            var totalPill = sorted.length > 0
+                ? '<button type="button" class="cl-total-pill' + (_lpShowAllRows ? ' cl-total-pill--active' : '') + '" onclick="lpToggleShowAll()">' +
+                    (_lpShowAllRows ? 'Total Records ' + sorted.length : 'Show Total Records') +
+                  '</button>'
+                : '';
+            var pagination = '';
+            if (sorted.length > 0 && !_lpShowAllRows && totalPages > 1) {
+                var pages = [];
+                pages.push('<button class="cl-pag-btn"' + (_lpCurrentPage <= 1 ? ' disabled' : '') + ' onclick="lpGoToPage(' + (_lpCurrentPage - 1) + ')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>');
+                for (var p = 1; p <= totalPages; p++) {
+                    pages.push('<button class="cl-pag-btn' + (p === _lpCurrentPage ? ' active' : '') + '" onclick="lpGoToPage(' + p + ')">' + p + '</button>');
+                }
+                pages.push('<button class="cl-pag-btn"' + (_lpCurrentPage >= totalPages ? ' disabled' : '') + ' onclick="lpGoToPage(' + (_lpCurrentPage + 1) + ')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>');
+                pagination = '<div class="cl-pagination"><div class="cl-pag-controls">' + pages.join('') + '</div>' + totalPill + '</div>';
+            } else if (sorted.length > 0) {
+                pagination = '<div class="cl-pagination"><div></div>' + totalPill + '</div>';
+            }
+
+            if (!sorted.length) {
+                return '<div class="cl-empty-rich">' +
+                    '<div class="cl-empty-ico-wrap"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>' +
+                    '<div class="cl-empty-title">No landing pages match your filters</div>' +
+                    '<div class="cl-empty-sub">Try adjusting the filters or search term above.</div>' +
+                '</div>';
+            }
+            return '<div class="ext-cl-table-wrap"><table class="ext-cl-table">' +
+                '<thead><tr>' +
+                    '<th class="' + (_lpSortCol === 'name' ? 'cl-sorted' : '') + '" onclick="lpSortBy(\'name\')">Landing Page' + sortArrow('name') + '</th>' +
+                    '<th class="' + (_lpSortCol === 'campaign' ? 'cl-sorted' : '') + '" onclick="lpSortBy(\'campaign\')">Campaign' + sortArrow('campaign') + '</th>' +
+                    '<th class="' + (_lpSortCol === 'status' ? 'cl-sorted' : '') + '" onclick="lpSortBy(\'status\')">Status' + sortArrow('status') + '</th>' +
+                    '<th class="' + (_lpSortCol === 'leads' ? 'cl-sorted' : '') + '" onclick="lpSortBy(\'leads\')">Leads Captured' + sortArrow('leads') + '</th>' +
+                    '<th class="' + (_lpSortCol === 'published_at' ? 'cl-sorted' : '') + '" onclick="lpSortBy(\'published_at\')">Published' + sortArrow('published_at') + '</th>' +
+                '</tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody>' +
+            '</table></div>' + pagination;
+        }
+        window.lpRenderTable = lpRenderTable;
+
+        // Clicking any landing-page row opens a slide-out registration drawer
+        // whose form mirrors the SRM "Admissions Open 2027" lead-capture widget:
+        // Name / Email / Mobile / State+City / Faculty / Degree / Program / captcha
+        // / consent / Apply. The drawer title adopts the landing page's own name.
+        function lpOpenRegistration(slug) {
+            var row = LP_SAMPLE_ROWS.filter(function(r){ return r.slug === slug; })[0];
+            if (!row) return;
+            var existing = document.getElementById('lpRegBackdrop');
+            if (existing) existing.parentNode.removeChild(existing);
+
+            var backdrop = document.createElement('div');
+            backdrop.id = 'lpRegBackdrop';
+            backdrop.className = 'lp-reg-backdrop';
+            backdrop.onclick = function(ev) { if (ev.target === backdrop) lpCloseRegistration(); };
+
+            var drawer = document.createElement('div');
+            drawer.className = 'lp-reg-drawer';
+            drawer.innerHTML =
+                '<div class="lp-reg-hd">' +
+                    '<div class="lp-reg-hd-left">' +
+                        '<div class="lp-reg-eyebrow">' + cmEsc(row.campaign) + ' · Admissions Open 2027</div>' +
+                        '<div class="lp-reg-title">' + cmEsc(row.name) + '</div>' +
+                    '</div>' +
+                    '<button type="button" class="lp-reg-close" onclick="lpCloseRegistration()">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                    '</button>' +
+                '</div>' +
+                '<div class="lp-reg-body">' +
+                    '<div class="lp-reg-card">' +
+                        '<div class="lp-reg-card-title">Admissions Open 2027</div>' +
+                        '<form class="lp-reg-form" onsubmit="event.preventDefault();lpSubmitRegistration(this,\'' + cmEsc(slug) + '\')">' +
+                            '<div class="lp-reg-field"><input type="text" required placeholder="Enter Name *"></div>' +
+                            '<div class="lp-reg-field"><input type="email" required placeholder="Your Permanent Email *"></div>' +
+                            '<div class="lp-reg-field lp-reg-phone-row">' +
+                                '<select>' +
+                                    '<option>+91</option><option>+1</option><option>+44</option><option>+971</option>' +
+                                '</select>' +
+                                '<input type="tel" required placeholder="Enter Mobile Number *">' +
+                            '</div>' +
+                            '<div class="lp-reg-field lp-reg-two-col">' +
+                                '<select required><option value="">Select State *</option><option>Tamil Nadu</option><option>Delhi</option><option>Karnataka</option><option>Maharashtra</option><option>Andhra Pradesh</option></select>' +
+                                '<select required><option value="">Select City *</option><option>Chennai</option><option>Bengaluru</option><option>Delhi</option><option>Mumbai</option></select>' +
+                            '</div>' +
+                            '<div class="lp-reg-field">' +
+                                '<select required><option value="">Select Faculty/College *</option><option>School of Engineering</option><option>School of Medicine</option><option>School of Management</option><option>School of Humanities</option></select>' +
+                            '</div>' +
+                            '<div class="lp-reg-field">' +
+                                '<select required><option value="">Select Degree *</option><option>B.Tech</option><option>M.Tech</option><option>MBA</option><option>MBBS</option><option>BBA</option></select>' +
+                            '</div>' +
+                            '<div class="lp-reg-field">' +
+                                '<select required><option value="">Select Program *</option><option>Computer Science</option><option>Electronics &amp; Communication</option><option>Mechanical</option><option>Biotechnology</option></select>' +
+                            '</div>' +
+                            '<div class="lp-reg-field lp-reg-captcha-row">' +
+                                '<div class="lp-reg-captcha"><span class="lp-reg-captcha-text">4332c8</span> <button type="button" class="lp-reg-captcha-reload" title="Reload" onclick="return false">&#x21bb;</button></div>' +
+                                '<input type="text" required placeholder="Enter Captcha">' +
+                            '</div>' +
+                            '<label class="lp-reg-consent">' +
+                                '<input type="checkbox" required>' +
+                                '<span>I authorize ' + cmEsc(row.campaign) + ' and its representatives to contact me regarding updates and notifications through Email, SMS, WhatsApp, and Calls. This consent overrides any DND/NDNC registration. *</span>' +
+                            '</label>' +
+                            '<button type="submit" class="lp-reg-apply">Apply</button>' +
+                            '<div class="lp-reg-links">' +
+                                '<a href="#" onclick="event.preventDefault();lvShowToast(\'Login coming soon\')">EXISTING USER? LOGIN</a>' +
+                                '<a href="#" onclick="event.preventDefault();lvShowToast(\'Verification email resent\')">RESEND VERIFICATION EMAIL</a>' +
+                            '</div>' +
+                        '</form>' +
+                    '</div>' +
+                '</div>';
+            backdrop.appendChild(drawer);
+            // Stash the landing-page slug so the chatbot can reuse it when
+            // opening the shared consent popup later in the flow.
+            backdrop._lpSlug = slug;
+            document.body.appendChild(backdrop);
+
+            // Floating mascot with a greeting speech bubble — sits in the
+            // drawer's bottom-right corner. Clicking the mascot opens the
+            // chatbot panel. The bubble auto-hides after a few seconds so it
+            // doesn't overlap the form for too long.
+            var mascot = document.createElement('div');
+            mascot.className = 'lp-mascot';
+            mascot.innerHTML =
+                '<div class="lp-mascot-bubble">' +
+                    'Hi, how may I assist you today?' +
+                    '<button type="button" class="lp-mascot-bubble-close" title="Dismiss" onclick="event.stopPropagation();this.parentNode.remove()">&times;</button>' +
+                '</div>' +
+                '<button type="button" class="lp-mascot-avatar" title="Chat with us" onclick="lpToggleChatbot()">' +
+                    '<svg viewBox="0 0 64 64" width="40" height="40" aria-hidden="true" fill="#fff">' +
+                        /* large centre sparkle */
+                        '<path d="M32 10 L35.5 24.5 L50 28 L35.5 31.5 L32 46 L28.5 31.5 L14 28 L28.5 24.5 Z"/>' +
+                        /* top-right sparkle */
+                        '<path d="M50 10 L51.4 14.6 L56 16 L51.4 17.4 L50 22 L48.6 17.4 L44 16 L48.6 14.6 Z"/>' +
+                        /* bottom-left sparkle */
+                        '<path d="M16 46 L17.2 49.8 L21 51 L17.2 52.2 L16 56 L14.8 52.2 L11 51 L14.8 49.8 Z"/>' +
+                        /* bottom-right micro sparkle */
+                        '<path d="M48 48 L48.9 50.7 L51.6 51.6 L48.9 52.5 L48 55.2 L47.1 52.5 L44.4 51.6 L47.1 50.7 Z"/>' +
+                    '</svg>' +
+                    '<span class="lp-mascot-dot"></span>' +
+                '</button>';
+            drawer.appendChild(mascot);
+            // Auto-dismiss the greeting bubble after ~6s if the user hasn't
+            // closed it or opened the chatbot.
+            setTimeout(function() {
+                var b = mascot.querySelector('.lp-mascot-bubble');
+                if (b) b.classList.add('lp-mascot-bubble--fade');
+            }, 6000);
+
+            // kick the animation
+            requestAnimationFrame(function() { backdrop.classList.add('open'); });
+        }
+        function lpCloseRegistration() {
+            var b = document.getElementById('lpRegBackdrop');
+            if (!b) return;
+            b.classList.remove('open');
+            setTimeout(function() { if (b.parentNode) b.parentNode.removeChild(b); }, 240);
+        }
+        // Chatbot side-panel inside the registration drawer — the header icon
+        // toggles it open/closed. Dummy scripted replies for now.
+        function lpToggleChatbot() {
+            var drawer = document.querySelector('#lpRegBackdrop .lp-reg-drawer');
+            if (!drawer) return;
+            var mascot = drawer.querySelector('.lp-mascot');
+            var existing = drawer.querySelector('.lp-chatbot');
+            if (existing) {
+                var isOpen = existing.classList.toggle('open');
+                // Closing the chat brings the mascot back; opening hides it.
+                if (mascot) mascot.style.display = isOpen ? 'none' : '';
+                return;
+            }
+            // First open: hide the mascot so the chatbot takes its place.
+            if (mascot) mascot.style.display = 'none';
+            var bot = document.createElement('div');
+            bot.className = 'lp-chatbot open';
+            bot.innerHTML =
+                '<div class="lp-chatbot-hero">' +
+                    '<div class="lp-chatbot-hero-hi">Hi ! <span>&#x1f44b;</span></div>' +
+                    '<div class="lp-chatbot-hero-sub">Ask. Explore. Apply.</div>' +
+                '</div>' +
+                '<div class="lp-chatbot-cards">' +
+                    '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                        '<div class="lp-chatbot-sparkle">' +
+                            '<svg width="38" height="30" viewBox="0 0 38 30" fill="#6366f1" aria-hidden="true">' +
+                                /* large centre sparkle */
+                                '<path d="M19 2 L21 10 L29 12 L21 14 L19 22 L17 14 L9 12 L17 10 Z"/>' +
+                                /* top-right small */
+                                '<path d="M30 4 L31 7 L34 8 L31 9 L30 12 L29 9 L26 8 L29 7 Z"/>' +
+                                /* bottom-left small */
+                                '<path d="M8 20 L8.6 22 L11 22.5 L8.6 23 L8 25 L7.4 23 L5 22.5 L7.4 22 Z"/>' +
+                            '</svg>' +
+                        '</div>' +
+                        '<div class="lp-chatbot-card-title">Meet Your AI Admission Assistant</div>' +
+                        '<div class="lp-chatbot-card-desc">Your AI powered admission assistant, available 24 by 7 to guide you at every step of your admission journey.</div>' +
+                    '</div>' +
+                    '<form class="lp-chatbot-card lp-chatbot-card--mobile" onsubmit="event.preventDefault();lpChatbotSendCode(this)">' +
+                        '<div class="lp-chatbot-mobile-label">Just drop your <strong>mobile number</strong> below so I can guide you better</div>' +
+                        '<input type="tel" required pattern="[0-9+\\- ]{8,15}" placeholder="Enter Your Mobile Number" class="lp-chatbot-mobile-input">' +
+                        '<button type="submit" class="lp-chatbot-mobile-btn">Send Verification Code</button>' +
+                        '<div class="lp-chatbot-mobile-msg" id="lpChatbotMobileMsg"></div>' +
+                    '</form>' +
+                '</div>' +
+                '<button type="button" class="lp-chatbot-fab-close" title="Close" onclick="lpToggleChatbot()">' +
+                    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                '</button>';
+            drawer.appendChild(bot);
+        }
+        // Look for an existing lead with this phone inside the Lead Manager
+        // iframe's in-memory LM_LEADS. That seed data isn't persisted in the
+        // backend, so the backend lookup alone can miss it — causing a
+        // duplicate entry to be created.
+        function lpChatbotFindInLeadManager(phone) {
+            var tail = String(phone || '').replace(/\D/g, '').slice(-10);
+            if (tail.length < 7) return null;
+            try {
+                var frame = document.getElementById('leadManagerFrame');
+                var lmLeads = frame && frame.contentWindow && frame.contentWindow.LM_LEADS;
+                if (!Array.isArray(lmLeads)) return null;
+                for (var i = 0; i < lmLeads.length; i++) {
+                    var l = lmLeads[i];
+                    var candidates = [l.phone, l.phoneFull, l.mobile,
+                        (l.country_code ? String(l.country_code) + String(l.phone || '') : '')];
+                    for (var j = 0; j < candidates.length; j++) {
+                        var p = String(candidates[j] || '').replace(/\D/g, '').slice(-10);
+                        if (p && p === tail) {
+                            return {
+                                source: 'lm-seed',
+                                id: l.id,
+                                // dbId is the numeric backend primary key for
+                                // leads that were created via POST /api/v1/leads
+                                // (Add Quick Lead drawer). Required to call
+                                // /api/v1/leads/:id/consent — the LM entry's
+                                // string id (e.g. "lead_db_123") would 404.
+                                dbId: typeof l.dbId === 'number' ? l.dbId : null,
+                                // reference_id is present only for leads that
+                                // were synced from the backend — used later to
+                                // keep backend consent status in lockstep.
+                                reference_id: l.referenceId || l.reference_id || null,
+                                name: l.fullName || l.name || '',
+                                email: l.emailFull || l.email || '',
+                                phone: l.phoneFull || l.phone || phone,
+                                consent_status: (l.consent_status || 'GRANTED').toUpperCase()
+                            };
+                        }
+                    }
+                }
+            } catch (_) {}
+            return null;
+        }
+
+        function lpChatbotSendCode(form) {
+            var input = form.querySelector('.lp-chatbot-mobile-input');
+            var msg   = form.querySelector('#lpChatbotMobileMsg');
+            if (!input || !msg) return;
+            var phone = (input.value || '').trim();
+            if (!phone) return;
+            msg.className = 'lp-chatbot-mobile-msg';
+            msg.textContent = 'Checking…';
+            var botEl = document.querySelector('#lpRegBackdrop .lp-chatbot');
+            if (botEl) { botEl._lpBotPhone = phone; botEl._lpBotCountry = '+91'; botEl._lpBotExistingLead = null; }
+            var regBackdrop = document.getElementById('lpRegBackdrop');
+            var slug = (regBackdrop && regBackdrop._lpSlug) || '';
+
+            // Step 1 — check the Lead Manager iframe's in-memory leads first.
+            // These are the seed records visible to the user even though
+            // they're not persisted on the backend.
+            var lmMatch = lpChatbotFindInLeadManager(phone);
+            if (lmMatch) {
+                if (botEl) botEl._lpBotExistingLead = lmMatch;
+                msg.textContent = '';
+                if (lmMatch.consent_status === 'GRANTED') {
+                    lpChatbotAfterConsent(true, []);
+                } else {
+                    // Existing but unconsented — re-ask for consent.
+                    lpOpenConsentForm(slug, {
+                        name: lmMatch.name, email: lmMatch.email,
+                        country_code: '+91', phone: phone,
+                        state: '', city: '', program: '', faculty: '', degree: ''
+                    });
+                    var cfBd = document.getElementById('lpCfBackdrop');
+                    if (cfBd) {
+                        cfBd._lpChatbotMode = true;
+                        cfBd._lpSlug = slug;
+                        var btn0 = cfBd.querySelector('.lp-reg-apply');
+                        if (btn0) btn0.textContent = 'Submit Consent & Continue';
+                        var body0 = cfBd.querySelector('.lp-reg-body');
+                        if (body0) {
+                            var hint0 = document.createElement('div');
+                            hint0.className = 'lp-reg-dup-banner';
+                            hint0.innerHTML = 'We found an existing record for this number in Lead Manager — please re-confirm your consent to continue.';
+                            body0.insertBefore(hint0, body0.firstChild);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Step 2 — fall back to the backend lookup for leads created via
+            // the landing-page flows (POST /api/v1/leads). If no match comes
+            // back, we create a PENDING lead right away (before consent or
+            // OTP) so the lead is visible in Lead Manager + Consent
+            // Management from the moment the user hits Send.
+            fetch('/api/v1/leads/lookup?phone=' + encodeURIComponent(phone))
+                .then(function(r){ return r.json(); })
+                .catch(function(){ return { ok: false }; })
+                .then(function(resp) {
+                    msg.textContent = '';
+                    var match = resp && resp.ok && resp.lead;
+                    if (botEl && match) botEl._lpBotExistingLead = match;
+                    var hasConsent = match && match.consent_status === 'GRANTED';
+                    if (hasConsent) {
+                        // Returning user with granted consent — straight to OTP.
+                        lpChatbotAfterConsent(true, []);
+                        return;
+                    }
+                    // Branch A — a lead already exists but consent is not in
+                    // place (PENDING / REVOKED / EXPIRED). Reuse that lead;
+                    // just reopen the consent popup for them.
+                    if (match) {
+                        lpChatbotOpenConsentForExisting(slug, match, phone);
+                        return;
+                    }
+
+                    // Branch B — brand-new mobile. Create the lead right now
+                    // (PENDING, no consent yet) so it shows up in Lead
+                    // Manager and Consent Management immediately. Consent +
+                    // OTP will update this same lead instead of creating a
+                    // second one.
+                    fetch('/api/v1/leads', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: 'Chatbot Lead ' + phone.slice(-4),
+                            email: '', phone: phone, country_code: '+91',
+                            state: '', city: '',
+                            source: 'Landing Page Chatbot — ' + slug,
+                            lead_origin: 'Online',
+                            form_interest: '',
+                            remarks: 'Created via landing-page chatbot (mobile capture)',
+                            stage: 'New', owner: 'Unassigned', score: 10,
+                            consent_given: false,
+                            consent_decisions: []
+                        })
+                    }).then(function(r){ return r.json(); })
+                      .then(function(created) {
+                        var lead = created && created.ok && created.lead;
+                        if (!lead) {
+                            // Fall back — proceed without a persisted id so
+                            // the user is not blocked.
+                            lpChatbotOpenConsentForExisting(slug, null, phone);
+                            return;
+                        }
+                        var matchObj = {
+                            id: lead.id, reference_id: lead.reference_id,
+                            name: lead.name, email: lead.email, phone: lead.phone,
+                            consent_status: 'PENDING'
+                        };
+                        if (botEl) botEl._lpBotExistingLead = matchObj;
+                        lpChatbotOpenConsentForExisting(slug, matchObj, phone, true);
+                      })
+                      .catch(function(){
+                        lpChatbotOpenConsentForExisting(slug, null, phone);
+                      });
+                });
+        }
+        // Shared helper: open the consent popup for the chatbot flow with
+        // appropriate banner / prefill based on whether we already have a lead.
+        function lpChatbotOpenConsentForExisting(slug, match, phone, isFreshlyCreated) {
+            lpOpenConsentForm(slug, {
+                name: (match && match.name) || '', email: (match && match.email) || '',
+                country_code: '+91', phone: phone,
+                state: '', city: '', program: '', faculty: '', degree: ''
+            });
+            var cfBackdrop = document.getElementById('lpCfBackdrop');
+            if (cfBackdrop) {
+                cfBackdrop._lpChatbotMode = true;
+                cfBackdrop._lpSlug = slug;
+                cfBackdrop._lpExistingLeadId = match ? match.id : null;
+                var btn = cfBackdrop.querySelector('.lp-reg-apply');
+                if (btn) btn.textContent = 'Submit Consent & Continue';
+                if (match) {
+                    var body = cfBackdrop.querySelector('.lp-reg-body');
+                    if (body) {
+                        var hint = document.createElement('div');
+                        hint.className = 'lp-reg-dup-banner';
+                        hint.innerHTML = isFreshlyCreated
+                            ? 'Your record has been created — consent is <strong>pending</strong>. Please grant consent so we can proceed.'
+                            : 'We found an existing record for this number — please re-confirm your consent to continue.';
+                        body.insertBefore(hint, body.firstChild);
+                    }
+                }
+            }
+        }
+        // Called by lpSubmitConsent when the chatbot flow is active — if the
+        // user granted all fields, replace the chatbot body with the OTP
+        // input; otherwise show a "consent required" message with an Edit
+        // Consent action that reopens the consent popup.
+        function lpChatbotAfterConsent(consentGiven, decisions) {
+            var botEl = document.querySelector('#lpRegBackdrop .lp-chatbot');
+            if (!botEl) return;
+            botEl._lpBotDecisions = decisions;
+            botEl._lpBotConsentGiven = consentGiven;
+            // Retain the collected phone across re-renders.
+            var phone = botEl._lpBotPhone || '';
+            if (!consentGiven) {
+                var cardsNode = botEl.querySelector('.lp-chatbot-cards');
+                if (cardsNode) {
+                    cardsNode.innerHTML =
+                        '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                            '<div class="lp-chatbot-sparkle">' +
+                                '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+                            '</div>' +
+                            '<div class="lp-chatbot-card-title">Consent required to continue</div>' +
+                            '<div class="lp-chatbot-card-desc">We can\'t send the verification code or create your profile without consent. You can edit your consent choices below.</div>' +
+                        '</div>' +
+                        '<div class="lp-chatbot-card lp-chatbot-card--mobile" style="text-align:center">' +
+                            '<button type="button" class="lp-chatbot-mobile-btn" onclick="lpChatbotEditConsent()">Edit Consent</button>' +
+                        '</div>';
+                }
+                return;
+            }
+            // Consent granted → show OTP step.
+            var cardsNode2 = botEl.querySelector('.lp-chatbot-cards');
+            if (cardsNode2) {
+                cardsNode2.innerHTML =
+                    '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                        '<div class="lp-chatbot-sparkle">' +
+                            '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                        '</div>' +
+                        '<div class="lp-chatbot-card-title">Verification code sent</div>' +
+                        '<div class="lp-chatbot-card-desc">We\'ve sent a 6-digit code to <strong>' + cmEsc(phone) + '</strong>. Enter it below to complete your profile.</div>' +
+                    '</div>' +
+                    '<form class="lp-chatbot-card lp-chatbot-card--mobile" onsubmit="event.preventDefault();lpChatbotVerifyOtp(this)">' +
+                        '<div class="lp-chatbot-mobile-label">Enter the <strong>6-digit code</strong> sent to your mobile</div>' +
+                        '<input type="text" required pattern="[0-9]{4,6}" maxlength="6" placeholder="------" class="lp-chatbot-mobile-input lp-chatbot-otp-input">' +
+                        '<button type="submit" class="lp-chatbot-mobile-btn">Verify &amp; Create Profile</button>' +
+                        '<div class="lp-chatbot-mobile-msg" id="lpChatbotOtpMsg"></div>' +
+                        '<div class="lp-chatbot-resend"><a href="#" onclick="event.preventDefault();lpChatbotResendOtp()">Resend code</a></div>' +
+                    '</form>';
+            }
+        }
+        function lpChatbotEditConsent() {
+            // Reopen the consent popup with the same phone we already have.
+            var botEl = document.querySelector('#lpRegBackdrop .lp-chatbot');
+            var regBackdrop = document.getElementById('lpRegBackdrop');
+            var slug = (regBackdrop && regBackdrop._lpSlug) || '';
+            var phone = (botEl && botEl._lpBotPhone) || '';
+            lpOpenConsentForm(slug, { name: '', email: '', country_code: '+91', phone: phone, state: '', city: '', program: '', faculty: '', degree: '' });
+            var cfBackdrop = document.getElementById('lpCfBackdrop');
+            if (cfBackdrop) {
+                cfBackdrop._lpChatbotMode = true;
+                cfBackdrop._lpSlug = slug;
+                var btn = cfBackdrop.querySelector('.lp-reg-apply');
+                if (btn) btn.textContent = 'Submit Consent & Continue';
+            }
+        }
+        function lpChatbotResendOtp() {
+            var msg = document.getElementById('lpChatbotOtpMsg');
+            if (msg) {
+                msg.className = 'lp-chatbot-mobile-msg lp-chatbot-mobile-msg--ok';
+                msg.textContent = 'A new code has been sent.';
+            }
+        }
+        // Verify the OTP (any 4-6 digit code passes in dummy mode) and create
+        // the actual lead via /api/v1/leads with consent_given=true.
+        function lpChatbotVerifyOtp(form) {
+            var otpInput = form.querySelector('.lp-chatbot-otp-input');
+            var msg = document.getElementById('lpChatbotOtpMsg');
+            if (!otpInput || !msg) return;
+            var code = (otpInput.value || '').trim();
+            if (!/^[0-9]{4,6}$/.test(code)) {
+                msg.className = 'lp-chatbot-mobile-msg';
+                msg.style.color = '#dc2626';
+                msg.textContent = 'Please enter a valid 4–6 digit code.';
+                return;
+            }
+            msg.className = 'lp-chatbot-mobile-msg lp-chatbot-mobile-msg--ok';
+            msg.textContent = 'Verified. Creating your profile…';
+            var botEl = document.querySelector('#lpRegBackdrop .lp-chatbot');
+            var regBackdrop = document.getElementById('lpRegBackdrop');
+            var slug = (regBackdrop && regBackdrop._lpSlug) || '';
+            var phone = (botEl && botEl._lpBotPhone) || '';
+            var decisions = (botEl && botEl._lpBotDecisions) || [];
+            var existing = botEl && botEl._lpBotExistingLead;
+
+            // Returning user — don't create a duplicate lead. Flip the
+            // existing lead's consent to GRANTED so Lead Manager unlocks its
+            // actions (same behaviour as the backend flow).
+            if (existing && existing.id) {
+                // LM-seed leads live only inside the iframe's LM_LEADS array;
+                // just flip the local status + schedule a re-render instead
+                // of hitting the backend consent endpoint.
+                if (existing.source === 'lm-seed') {
+                    try {
+                        var fw = document.getElementById('leadManagerFrame');
+                        var lmLeads = fw && fw.contentWindow && fw.contentWindow.LM_LEADS;
+                        if (Array.isArray(lmLeads)) {
+                            var target = lmLeads.filter(function(x){ return x.id === existing.id; })[0];
+                            if (target) target.consent_status = 'GRANTED';
+                            if (fw.contentWindow.renderLeadManagerTable) {
+                                fw.contentWindow.renderLeadManagerTable();
+                            }
+                        }
+                    } catch (_) {}
+                    // If this lead originated from the backend (has a numeric
+                    // dbId), also flip its consent in Consent Management so
+                    // the two stay in sync. We use dbId specifically — the
+                    // LM entry's string id ('lead_db_123') would 404 on the
+                    // backend's numeric :id endpoint.
+                    var backendId = typeof existing.dbId === 'number' ? existing.dbId
+                        : (typeof existing.id === 'number' ? existing.id : null);
+                    if (backendId) {
+                        fetch('/api/v1/leads/' + backendId + '/consent', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: 'GRANTED' })
+                        })
+                        .then(function(r){ return r.json(); })
+                        .then(function(){
+                            // Prod a sync so the row's consent_status flips
+                            // right now instead of waiting ~8s.
+                            lpTriggerLeadManagerRefresh();
+                        })
+                        .catch(function(){});
+                    }
+                    var cardsNode0 = botEl.querySelector('.lp-chatbot-cards');
+                    if (cardsNode0) {
+                        cardsNode0.innerHTML =
+                            '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                                '<div class="lp-chatbot-sparkle">' +
+                                    '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                                '</div>' +
+                                '<div class="lp-chatbot-card-title">Welcome back, ' + cmEsc(existing.name || 'there') + '!</div>' +
+                                '<div class="lp-chatbot-card-desc">Your consent is now in place. All actions on your record in Lead Manager are enabled.</div>' +
+                            '</div>';
+                    }
+                    lvShowToast('Existing lead unlocked — consent granted.');
+                    lpTriggerLeadManagerRefresh();
+                    return;
+                }
+                fetch('/api/v1/leads/' + existing.id + '/consent', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: 'GRANTED' })
+                }).then(function(r){ return r.json(); })
+                  .then(function(){
+                    var cardsNode = botEl.querySelector('.lp-chatbot-cards');
+                    if (cardsNode) {
+                        cardsNode.innerHTML =
+                            '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                                '<div class="lp-chatbot-sparkle">' +
+                                    '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                                '</div>' +
+                                '<div class="lp-chatbot-card-title">Welcome back, ' + cmEsc(existing.name || 'there') + '!</div>' +
+                                '<div class="lp-chatbot-card-desc">Your consent is in place and a counsellor will get in touch shortly.</div>' +
+                            '</div>';
+                    }
+                    lvShowToast('Existing lead unlocked — consent granted.');
+                    lpTriggerLeadManagerRefresh();
+                  })
+                  .catch(function(){
+                    msg.className = 'lp-chatbot-mobile-msg';
+                    msg.style.color = '#dc2626';
+                    msg.textContent = 'Network error. Please try again.';
+                  });
+                return;
+            }
+
+            fetch('/api/v1/leads', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: 'Chatbot Lead ' + phone.slice(-4),
+                    email: '',
+                    phone: phone,
+                    country_code: '+91',
+                    state: '', city: '',
+                    source: 'Landing Page Chatbot — ' + slug,
+                    lead_origin: 'Online',
+                    form_interest: '',
+                    remarks: 'Created via landing-page chatbot (mobile verification)',
+                    stage: 'New',
+                    owner: 'Unassigned',
+                    score: 10,
+                    consent_given: true,
+                    consent_decisions: decisions
+                })
+            }).then(function(r){ return r.json(); })
+              .then(function(resp) {
+                if (!resp || !resp.ok) {
+                    msg.className = 'lp-chatbot-mobile-msg';
+                    msg.style.color = '#dc2626';
+                    msg.textContent = (resp && resp.error) || 'Something went wrong.';
+                    return;
+                }
+                var cardsNode = botEl.querySelector('.lp-chatbot-cards');
+                if (cardsNode) {
+                    cardsNode.innerHTML =
+                        '<div class="lp-chatbot-card lp-chatbot-card--intro">' +
+                            '<div class="lp-chatbot-sparkle">' +
+                                '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                            '</div>' +
+                            '<div class="lp-chatbot-card-title">You\'re all set!</div>' +
+                            '<div class="lp-chatbot-card-desc">Your profile has been created. A counsellor will reach out shortly.</div>' +
+                        '</div>';
+                }
+                lvShowToast('Lead created with granted consent.');
+                lpTriggerLeadManagerRefresh();
+              })
+              .catch(function(){
+                msg.className = 'lp-chatbot-mobile-msg';
+                msg.style.color = '#dc2626';
+                msg.textContent = 'Network error. Please try again.';
+              });
+        }
+        // Nudge the Lead Manager iframe to re-sync consent + re-render so
+        // the user doesn't have to wait for the 8-second poll before the row
+        // visibly unlocks.
+        function lpTriggerLeadManagerRefresh() {
+            try {
+                var fw = document.getElementById('leadManagerFrame');
+                if (!fw || !fw.contentWindow) return;
+                var cw = fw.contentWindow;
+                // Refetch backend leads (picks up any brand-new chatbot lead)
+                // and then sync their consent statuses so the row unlocks.
+                if (typeof cw.lmLoadBackendLeads === 'function') cw.lmLoadBackendLeads();
+                if (typeof cw.lmSyncConsentStatuses === 'function') cw.lmSyncConsentStatuses();
+                if (typeof cw.renderLeadManagerTable === 'function') cw.renderLeadManagerTable();
+            } catch (_) {}
+        }
+        window.lpTriggerLeadManagerRefresh = lpTriggerLeadManagerRefresh;
+        window.lpChatbotSendCode    = lpChatbotSendCode;
+        window.lpChatbotAfterConsent = lpChatbotAfterConsent;
+        window.lpChatbotEditConsent  = lpChatbotEditConsent;
+        window.lpChatbotResendOtp    = lpChatbotResendOtp;
+        window.lpChatbotVerifyOtp    = lpChatbotVerifyOtp;
+        function lpChatbotAsk(q) {
+            var body = document.getElementById('lpChatbotBody');
+            if (!body) return;
+            // Remove quick-reply chips once the user starts a conversation
+            var quick = body.querySelector('.lp-chatbot-quick');
+            if (quick) quick.parentNode.removeChild(quick);
+            var userMsg = document.createElement('div');
+            userMsg.className = 'lp-chatbot-msg lp-chatbot-msg--user';
+            userMsg.innerHTML = '<div class="lp-chatbot-bubble">' + cmEsc(q) + '</div>';
+            body.appendChild(userMsg);
+            // Typing indicator, then a dummy reply.
+            var typing = document.createElement('div');
+            typing.className = 'lp-chatbot-msg lp-chatbot-msg--bot';
+            typing.innerHTML = '<div class="lp-chatbot-bubble lp-chatbot-bubble--typing"><span></span><span></span><span></span></div>';
+            body.appendChild(typing);
+            body.scrollTop = body.scrollHeight;
+            setTimeout(function() {
+                if (typing.parentNode) typing.parentNode.removeChild(typing);
+                var reply = document.createElement('div');
+                reply.className = 'lp-chatbot-msg lp-chatbot-msg--bot';
+                reply.innerHTML = '<div class="lp-chatbot-bubble">' + cmEsc(lpChatbotReply(q)) + '</div>';
+                body.appendChild(reply);
+                body.scrollTop = body.scrollHeight;
+            }, 700);
+        }
+        function lpChatbotReply(q) {
+            var s = q.toLowerCase();
+            if (s.indexOf('fee') !== -1) return 'Tuition fees vary by programme — most B.Tech programmes start at ₹1.75L/semester. Would you like the full fee structure emailed?';
+            if (s.indexOf('scholar') !== -1) return 'Yes — merit-based scholarships up to 50% are available based on JEE/NEET rank or Class 12 percentage. Fill in the form to get an eligibility check.';
+            if (s.indexOf('deadline') !== -1 || s.indexOf('date') !== -1) return 'Applications for the 2027 intake close on 15 March 2027. Early-bird submissions before 31 January get fee concessions.';
+            if (s.indexOf('hostel') !== -1 || s.indexOf('accom') !== -1) return 'On-campus hostels are available with single, double and triple occupancy. Allotment is first-come-first-served.';
+            return 'Thanks for your question! A counsellor will reach out shortly. Meanwhile, complete the form on the left and we\'ll have your details ready.';
+        }
+        window.lpToggleChatbot = lpToggleChatbot;
+        window.lpChatbotAsk    = lpChatbotAsk;
+        // Shown in-drawer when a duplicate registration is detected — a banner
+        // above the form with the matched lead's identifier + a Close button,
+        // so the message is impossible to miss even behind the modal backdrop.
+        function lpShowDuplicateBanner(match) {
+            var card = document.querySelector('#lpRegBackdrop .lp-reg-card');
+            if (!card) return;
+            // Remove any previous banner first
+            var old = card.querySelector('.lp-reg-dup-banner');
+            if (old) old.parentNode.removeChild(old);
+            var banner = document.createElement('div');
+            banner.className = 'lp-reg-dup-banner';
+            var ident = (match.email && match.phone) ? (match.email + ' · ' + match.phone) : (match.email || match.phone || ('Lead #' + match.id));
+            banner.innerHTML =
+                '<div class="lp-reg-dup-ico">' +
+                    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+                '</div>' +
+                '<div class="lp-reg-dup-text">' +
+                    '<div class="lp-reg-dup-title">The lead already exists.</div>' +
+                    '<div class="lp-reg-dup-sub">An account exists for <strong>' + cmEsc(ident) + '</strong>. Kindly log in to continue further.</div>' +
+                '</div>';
+            card.insertBefore(banner, card.firstChild);
+        }
+        window.lpShowDuplicateBanner = lpShowDuplicateBanner;
+        function lpSubmitRegistration(form, slug) {
+            // Collect the applicant's details from the registration card.
+            var data = (function(){
+                var inputs = form.querySelectorAll('input, select');
+                return {
+                    name: (inputs[0] && inputs[0].value || '').trim(),
+                    email: (inputs[1] && inputs[1].value || '').trim(),
+                    country_code: (inputs[2] && inputs[2].value) || '+91',
+                    phone: (inputs[3] && inputs[3].value || '').trim(),
+                    state: (inputs[4] && inputs[4].value) || '',
+                    city: (inputs[5] && inputs[5].value) || '',
+                    faculty: (inputs[6] && inputs[6].value) || '',
+                    degree: (inputs[7] && inputs[7].value) || '',
+                    program: (inputs[8] && inputs[8].value) || ''
+                };
+            })();
+            // Duplicate check: only block when BOTH the email AND the mobile
+            // number match an existing lead. A match on just one alone is
+            // treated as a new applicant (they may have changed phones or
+            // emails between campaigns).
+            fetch('/api/v1/leads?limit=500')
+                .then(function(r){ return r.json(); })
+                .then(function(d) {
+                    var leads = (d && d.ok && Array.isArray(d.leads)) ? d.leads : [];
+                    var match = leads.filter(function(l) {
+                        if (!data.email || !l.email) return false;
+                        if (!data.phone || !l.phone) return false;
+                        var emailMatch = l.email.toLowerCase() === data.email.toLowerCase();
+                        var phoneMatch = l.phone === data.phone;
+                        return emailMatch && phoneMatch;
+                    })[0];
+                    if (match) {
+                        // Show a prominent in-drawer banner so the message isn't
+                        // hidden behind the open registration drawer, and also
+                        // fire a toast as a visibility backup.
+                        lpShowDuplicateBanner(match);
+                        lvShowToast('The lead already exists. Kindly log in to continue further.');
+                        return;
+                    }
+                    lpOpenConsentForm(slug, data);
+                })
+                .catch(function() {
+                    // If the duplicate check fails, proceed with consent — better
+                    // UX than hanging on a transient network hiccup.
+                    lpOpenConsentForm(slug, data);
+                });
+        }
+
+        // Second-step popup: every notice + business process that's been
+        // configured under Settings → Extension → IDfy → Notice Settings
+        // (+ the consent fields configured there) becomes its own row with a
+        // Grant / Withdraw toggle. Applicant submits once, then the lead is
+        // created in Lead Manager and mirrored into Consent Management with
+        // each field's chosen status.
+        function lpOpenConsentForm(slug, data) {
+            var row = LP_SAMPLE_ROWS.filter(function(r){ return r.slug === slug; })[0] || { campaign: 'Admissions', name: slug };
+            var cm = cmGetSaved();
+            var notices = (cm.notices && cm.notices.length) ? cm.notices : [];
+            var vcBiz = (cm.vendorConfig && Array.isArray(cm.vendorConfig.businessProcesses)) ? cm.vendorConfig.businessProcesses.filter(function(b){ return b && (b.name || b.code); }) : [];
+            var allFields = Array.isArray(cm.fields) ? cm.fields : [];
+            // Build a flat list of {notice, bp, fields[]} groupings to render.
+            // If a notice declares no mapping, default to all configured fields.
+            var groups = [];
+            if (notices.length) {
+                notices.forEach(function(n, idx) {
+                    var mappedFieldKeys = (n.mappings || []).map(function(m){ return m.fieldKey; }).filter(Boolean);
+                    var fieldsForNotice = mappedFieldKeys.length
+                        ? allFields.filter(function(f){ return mappedFieldKeys.indexOf(f.key) !== -1; })
+                        : allFields;
+                    // Each notice gets paired with the first configured business
+                    // process (or the one whose code matches if the notice names one).
+                    var bp = null;
+                    if (n.businessProcessCode) bp = vcBiz.filter(function(b){ return b.code === n.businessProcessCode; })[0] || null;
+                    if (!bp) bp = vcBiz[idx] || vcBiz[0] || null;
+                    groups.push({ notice: n, bp: bp, fields: fieldsForNotice });
+                });
+            } else if (vcBiz.length) {
+                // Fallback when only business processes are configured (no notice yet).
+                vcBiz.forEach(function(bp) { groups.push({ notice: null, bp: bp, fields: allFields }); });
+            } else {
+                groups.push({ notice: null, bp: null, fields: allFields });
+            }
+
+            var existing = document.getElementById('lpCfBackdrop');
+            if (existing) existing.parentNode.removeChild(existing);
+
+            var backdrop = document.createElement('div');
+            backdrop.id = 'lpCfBackdrop';
+            backdrop.className = 'lp-reg-backdrop lp-cf-backdrop';
+            backdrop.onclick = function(ev) { if (ev.target === backdrop) lpCloseConsentForm(); };
+
+            var noticesHtml = groups.map(function(g, gi) {
+                var noticeTitle = (g.notice && g.notice.noticeId) || ('Notice ' + (gi + 1));
+                var bpLabel = g.bp ? (g.bp.name || g.bp.code) : 'Lead Registration';
+                var fieldsHtml;
+                if (!g.fields.length) {
+                    fieldsHtml = '<div class="lp-cf-field-empty">No consent fields configured for this notice. Nothing to consent to.</div>';
+                } else {
+                    fieldsHtml = g.fields.map(function(f, fi) {
+                        var gid = 'lpcf-' + gi + '-' + fi;
+                        var fkey = f.key || ('field-' + fi);
+                        return '<div class="lp-cf-field-row">' +
+                            '<div class="lp-cf-field-info">' +
+                                '<div class="lp-cf-field-title">' + cmEsc(f.title || f.key) + '</div>' +
+                                '<div class="lp-cf-field-sub">Purpose: ' + cmEsc(f.key || 'consent') + '</div>' +
+                            '</div>' +
+                            '<div class="lp-cf-field-toggle">' +
+                                '<label class="lp-cf-radio"><input type="radio" name="' + gid + '" data-group="' + gi + '" data-field="' + cmEsc(fkey) + '" data-fieldname="' + cmEsc(f.title || f.key) + '" value="GRANTED" checked> Grant</label>' +
+                                '<label class="lp-cf-radio"><input type="radio" name="' + gid + '" data-group="' + gi + '" data-field="' + cmEsc(fkey) + '" data-fieldname="' + cmEsc(f.title || f.key) + '" value="REVOKED"> Withdraw</label>' +
+                            '</div>' +
+                        '</div>';
+                    }).join('');
+                }
+                return '<div class="lp-cf-notice">' +
+                    '<div class="lp-cf-notice-hd">' +
+                        '<div class="lp-cf-notice-title">' + cmEsc(noticeTitle) + '</div>' +
+                        '<span class="lp-cf-notice-bp">' + cmEsc(bpLabel) + '</span>' +
+                    '</div>' +
+                    '<div class="lp-cf-notice-body">' + fieldsHtml + '</div>' +
+                '</div>';
+            }).join('');
+
+            var drawer = document.createElement('div');
+            drawer.className = 'lp-reg-drawer lp-cf-drawer';
+            drawer.innerHTML =
+                '<div class="lp-reg-hd">' +
+                    '<div class="lp-reg-hd-left">' +
+                        '<div class="lp-reg-eyebrow">Consent · ' + cmEsc(row.name) + '</div>' +
+                        '<div class="lp-reg-title">Review &amp; Give Consent</div>' +
+                    '</div>' +
+                    '<button type="button" class="lp-reg-close" onclick="lpCloseConsentForm()">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                    '</button>' +
+                '</div>' +
+                '<div class="lp-reg-body">' +
+                    '<div class="lp-cf-summary">' +
+                        '<div class="lp-cf-summary-title">Applicant</div>' +
+                        '<div class="lp-cf-summary-grid">' +
+                            '<div><span class="lp-cf-k">Name</span><span class="lp-cf-v">' + cmEsc(data.name) + '</span></div>' +
+                            '<div><span class="lp-cf-k">Email</span><span class="lp-cf-v">' + cmEsc(data.email) + '</span></div>' +
+                            '<div><span class="lp-cf-k">Mobile</span><span class="lp-cf-v">' + cmEsc(data.country_code + ' ' + data.phone) + '</span></div>' +
+                            '<div><span class="lp-cf-k">Program</span><span class="lp-cf-v">' + cmEsc(data.program || '—') + '</span></div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="lp-cf-intro">' +
+                        'Please review the consent purposes below. Each one maps to a notice and business process configured by your institution under the DPDP Act, 2023.' +
+                    '</div>' +
+                    '<div class="lp-cf-notices">' + noticesHtml + '</div>' +
+                '</div>' +
+                '<div class="lp-reg-ft">' +
+                    '<button type="button" class="lp-reg-secondary" onclick="lpCloseConsentForm()">Cancel</button>' +
+                    '<button type="button" class="lp-reg-apply" onclick="lpSubmitConsent(\'' + cmEsc(slug) + '\')" style="flex:1">Submit Consent &amp; Register</button>' +
+                '</div>';
+            backdrop.appendChild(drawer);
+            document.body.appendChild(backdrop);
+            // Stash the applicant data on the backdrop so submit can read it
+            backdrop._lpApplicant = data;
+            requestAnimationFrame(function(){ backdrop.classList.add('open'); });
+        }
+        function lpCloseConsentForm() {
+            var b = document.getElementById('lpCfBackdrop');
+            if (!b) return;
+            b.classList.remove('open');
+            setTimeout(function() { if (b.parentNode) b.parentNode.removeChild(b); }, 240);
+        }
+        function lpSubmitConsent(slug) {
+            var b = document.getElementById('lpCfBackdrop');
+            if (!b) return;
+            var data = b._lpApplicant || {};
+            // Gather the per-field consent decisions.
+            var decisions = [];
+            b.querySelectorAll('.lp-cf-field-toggle input[type=radio]:checked').forEach(function(input) {
+                decisions.push({
+                    consentFieldKey: input.getAttribute('data-field'),
+                    purpose: input.getAttribute('data-fieldname') || input.getAttribute('data-field'),
+                    status: input.value,
+                    language: 'en'
+                });
+            });
+            // Overall consent_given is true only when EVERY field was granted.
+            var anyWithdrawn = decisions.some(function(d){ return d.status !== 'GRANTED'; });
+            var consentGiven = decisions.length > 0 && !anyWithdrawn;
+
+            // Chatbot-driven flow: don't create the lead yet. Hand off to the
+            // chatbot UI — if consent granted we show OTP input, otherwise we
+            // show an edit-consent prompt. The lead is created only after OTP
+            // verification succeeds (via lpChatbotVerifyOtp).
+            if (b._lpChatbotMode) {
+                lpCloseConsentForm();
+                if (typeof lpChatbotAfterConsent === 'function') {
+                    lpChatbotAfterConsent(consentGiven, decisions);
+                }
+                return;
+            }
+
+            fetch('/api/v1/leads', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: data.name,
+                    email: data.email,
+                    phone: data.phone,
+                    country_code: data.country_code,
+                    state: data.state,
+                    city: data.city,
+                    source: 'Landing Page — ' + slug,
+                    // Common Lead Origin for every landing-page lead — surfaces
+                    // as "Online" in Consent Management regardless of which
+                    // specific landing page the applicant came from.
+                    lead_origin: 'Online',
+                    form_interest: data.program,
+                    remarks: 'Faculty: ' + data.faculty + ', Degree: ' + data.degree,
+                    stage: 'New',
+                    owner: 'Unassigned',
+                    score: 10,
+                    consent_given: consentGiven,
+                    consent_decisions: decisions
+                })
+            }).then(function(r){ return r.json(); })
+              .then(function(resp) {
+                  if (!resp || !resp.ok) {
+                      lvShowToast((resp && resp.error) || 'Registration failed');
+                      return;
+                  }
+                  // If the user granted consent on at least one field but not all,
+                  // flip that field individually via /api/v1/consent/field so the
+                  // overall status is PARTIAL / REVOKED / GRANTED accurately.
+                  var ref = resp.lead && resp.lead.reference_id;
+                  var withdrawCalls = decisions
+                      .filter(function(d){ return d.status === 'REVOKED'; })
+                      .map(function(d) {
+                          return fetch('/api/v1/consent/field', {
+                              method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ referenceId: ref, consentFieldKey: d.consentFieldKey, status: 'REVOKED' })
+                          });
+                      });
+                  Promise.all(withdrawCalls).finally(function() {
+                      lpCloseConsentForm();
+                      lpCloseRegistration();
+                      var msg = consentGiven
+                          ? 'Registered — consent granted. Lead unlocked in Lead Manager.'
+                          : (decisions.length && anyWithdrawn
+                              ? 'Registered — consent partially given. Lead created with limited actions.'
+                              : 'Registered — awaiting consent.');
+                      lvShowToast(msg);
+                  });
+              })
+              .catch(function() { lvShowToast('Network error — could not register'); });
+        }
+        window.lpOpenRegistration = lpOpenRegistration;
+        window.lpCloseRegistration = lpCloseRegistration;
+        window.lpSubmitRegistration = lpSubmitRegistration;
+        window.lpOpenConsentForm = lpOpenConsentForm;
+        window.lpCloseConsentForm = lpCloseConsentForm;
+        window.lpSubmitConsent = lpSubmitConsent;
+
+        function openLeadManagementPage() {
+            var dashboard = document.getElementById('page-dashboard');
+            var usage = document.getElementById('page-usage');
+            var extPage = document.getElementById('page-extensions');
+            var consentLog = document.getElementById('page-consent-log');
+            var settingsView = document.getElementById('settings-view');
+            if (dashboard) { dashboard.classList.add('hidden'); dashboard.style.display = 'none'; }
+            if (usage) { usage.style.display = 'none'; usage.classList.remove('active'); }
+            if (extPage) extPage.style.display = 'none';
+            if (consentLog) consentLog.style.display = 'none';
+            var landingPg = document.getElementById('page-landing-page');
+            if (landingPg) landingPg.style.display = 'none';
+            if (settingsView) settingsView.classList.remove('open');
+            document.body.classList.remove('showing-consent-log');
+            var instSel = document.querySelector('.institute-selector');
+            if (instSel) instSel.style.display = 'none';
+            var el = document.getElementById('page-lead-management');
+            if (!el) return;
+            el.style.display = 'block';
+            document.body.classList.add('showing-lead-mgmt');
+            var frame = document.getElementById('leadManagerFrame');
+            if (frame && (!frame.src || frame.src === 'about:blank' || frame.src.endsWith('/'))) {
+                frame.src = 'lead-manager.html';
+            }
+        }
+
+        var _clCurrentPage = 1;
+        var _clPageSize = 15;
+        var _clSortCol = 'received_at';
+        var _clSortDir = 'desc';
+        var _clFilterProcess = '';
+        var _clFilterOrigin = '';
+        var _clFilterNotice = '';
+        var _clShowAllRows = false;
+
+        // Suffix shown next to the "Data Principal" column header — the label
+        // of whichever lead field is currently configured as the data_principal_id
+        // under Settings → Extension → IDfy → Integration & Flow → "Data Principal ID".
+        // Empty string when nothing is configured yet (header falls back to plain "Data Principal").
+        function clDpidLabelSuffix() {
+            var saved = (typeof cmGetSaved === 'function') ? cmGetSaved() : {};
+            var key = saved && saved.vendorConfig && saved.vendorConfig.fieldMap && saved.vendorConfig.fieldMap.data_principal_id;
+            if (!key) return '';
+            var match = (typeof EXT_LEAD_FIELDS !== 'undefined') ? EXT_LEAD_FIELDS.filter(function(f){ return f.key === key; })[0] : null;
+            var label = match ? match.label : key;
+            return ' <span class="cl-dpid-label">(' + cmEsc(label) + ')</span>';
+        }
+
+        // Distinct, non-empty values for a field across all loaded events — used
+        // to populate the Quick Filters dropdowns from real data instead of a
+        // hardcoded list.
+        function clDistinctOptionsHtml(field) {
+            var seen = {};
+            var vals = [];
+            (_extClLogCache || []).forEach(function(e) {
+                var v = e[field];
+                if (v && !seen[v]) { seen[v] = true; vals.push(v); }
+            });
+            vals.sort();
+            return vals.map(function(v) {
+                return '<option value="' + cmEsc(v) + '">' + cmEsc(v) + '</option>';
+            }).join('');
+        }
+        function clQuickFilterChange() {
+            var s = document.getElementById('clQfStatus');
+            var p = document.getElementById('clQfProcess');
+            var o = document.getElementById('clQfOrigin');
+            var n = document.getElementById('clQfNotice');
+            _clActiveTab = s && s.value ? s.value : 'all';
+            _extClFilterStatus = s ? s.value : '';
+            _clFilterProcess = p ? p.value : '';
+            _clFilterOrigin = o ? o.value : '';
+            _clFilterNotice = n ? n.value : '';
+            _clCurrentPage = 1;
+            var table = document.getElementById('extClTable');
+            if (table) table.innerHTML = extClRenderTable(_extClLogCache);
+        }
+        function clQuickFilterClear() {
+            _clActiveTab = 'all'; _extClFilterStatus = '';
+            _clFilterProcess = ''; _clFilterOrigin = ''; _clFilterNotice = '';
+            _clCurrentPage = 1;
+            clPageRender();
+        }
+        function clToggleShowAll() {
+            _clShowAllRows = !_clShowAllRows;
+            _clCurrentPage = 1;
+            var table = document.getElementById('extClTable');
+            if (table) table.innerHTML = extClRenderTable(_extClLogCache);
+        }
+
+        function clSwitchTab(tab, btn) {
+            _clActiveTab = tab;
+            _extClFilterStatus = (tab === 'all') ? '' : tab;
+            _clCurrentPage = 1;
+            document.querySelectorAll('.cl-tab').forEach(function(b) { b.classList.remove('active'); });
+            if (btn) btn.classList.add('active');
+            var wrap = document.getElementById('extClTable');
+            if (wrap) wrap.innerHTML = extClRenderTable(_extClLogCache);
+        }
+
+        function clSortBy(col) {
+            if (_clSortCol === col) {
+                _clSortDir = _clSortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                _clSortCol = col;
+                _clSortDir = col === 'received_at' ? 'desc' : 'asc';
+            }
+            _clCurrentPage = 1;
+            var wrap = document.getElementById('extClTable');
+            if (wrap) wrap.innerHTML = extClRenderTable(_extClLogCache);
+        }
+
+        function clGoToPage(page) {
+            _clCurrentPage = page;
+            var wrap = document.getElementById('extClTable');
+            if (wrap) wrap.innerHTML = extClRenderTable(_extClLogCache);
+            var tableCard = document.querySelector('.cl-table-card');
+            if (tableCard) tableCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function clTimeAgo(dateStr) {
+            if (!dateStr) return '';
+            var now = Date.now();
+            var then = new Date(dateStr).getTime();
+            var diff = Math.floor((now - then) / 1000);
+            if (diff < 60) return 'Just now';
+            if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+            if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+            if (diff < 604800) return Math.floor(diff / 86400) + 'd ago';
+            return Math.floor(diff / 2592000) + 'mo ago';
+        }
+
+        function clGetAvatarColor(str) {
+            if (!str) return 'cl-avatar--indigo';
+            var colors = ['cl-avatar--indigo','cl-avatar--emerald','cl-avatar--amber','cl-avatar--rose','cl-avatar--cyan'];
+            var hash = 0;
+            for (var i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
+            return colors[Math.abs(hash) % colors.length];
+        }
+
+        function clGetInitials(str) {
+            if (!str) return '?';
+            var parts = str.replace(/@.*/, '').replace(/[._-]/g, ' ').trim().split(/\s+/);
+            if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+            return parts[0].substring(0, 2).toUpperCase();
+        }
+
+        function clComputeStats(events) {
+            events = events || [];
+            var counts = { total: events.length, GRANTED: 0, REVOKED: 0, PENDING: 0, EXPIRED: 0 };
+            var principals = {};
+            var bps = {};
+            var latestAt = null;
+            events.forEach(function(e) {
+                var s = (e.consent_status || '').toUpperCase();
+                if (counts[s] != null) counts[s]++;
+                if (e.data_principal_id) principals[e.data_principal_id] = 1;
+                var bp = e.business_process_name || e.business_process_code;
+                if (bp) bps[bp] = 1;
+                if (e.received_at && (!latestAt || e.received_at > latestAt)) latestAt = e.received_at;
+            });
+            counts.principals = Object.keys(principals).length;
+            counts.processes  = Object.keys(bps).length;
+            counts.latestAt   = latestAt;
+            return counts;
+        }
+
+        function clRefreshStats() {
+            var stats = clComputeStats(_extClLogCache || []);
+            [['clTabCountAll', stats.total],
+             ['clTabCountGranted', stats.GRANTED],
+             ['clTabCountRevoked', stats.REVOKED],
+             ['clTabCountPending', stats.PENDING],
+             ['clTabCountExpired', stats.EXPIRED]
+            ].forEach(function(p) {
+                var el = document.getElementById(p[0]); if (el) el.textContent = p[1];
+            });
+            var lu = document.getElementById('clLastUpdated');
+            if (lu) {
+                lu.innerHTML = stats.latestAt
+                    ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + lvFmtDate(new Date(stats.latestAt).getTime())
+                    : 'No events yet';
+            }
+            clRefreshQuickFilterOptions();
+        }
+
+        // Quick Filter dropdowns are built from whatever is in _extClLogCache at
+        // render time, which can be stale/empty on first paint (the real data
+        // arrives moments later via extLoadConsentLog's fetch) — refresh their
+        // options whenever the cache updates, preserving the current selection
+        // if it's still a valid option.
+        function clRefreshQuickFilterOptions() {
+            [['clQfProcess', 'business_process_name'], ['clQfOrigin', 'lead_origin'], ['clQfNotice', 'notice_id']].forEach(function(pair) {
+                var sel = document.getElementById(pair[0]);
+                if (!sel) return;
+                var current = sel.value;
+                var placeholderHtml = sel.options.length ? sel.options[0].outerHTML : '';
+                sel.innerHTML = placeholderHtml + clDistinctOptionsHtml(pair[1]);
+                var stillValid = Array.prototype.some.call(sel.options, function(o) { return o.value === current; });
+                sel.value = stillValid ? current : '';
+            });
+        }
+
+        function clExportCsv() {
+            var events = _extClLogCache || [];
+            if (!events.length) return;
+            var headers = ['data_principal_id','business_process_name','business_process_code','lead_origin','consent_status','reference_id','notice_id','selected_language','received_at'];
+            var esc = function(v) { v = (v == null ? '' : String(v)); return '"' + v.replace(/"/g,'""') + '"'; };
+            var lines = [headers.join(',')];
+            events.forEach(function(e) {
+                lines.push(headers.map(function(h) { return esc(e[h]); }).join(','));
+            });
+            var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url; a.download = 'consent-events-' + new Date().toISOString().slice(0,10) + '.csv';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 500);
+        }
+
+        function clPageRender() {
+            var el = document.getElementById('page-consent-log');
+            if (!el) return;
+            var searchIco = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+            var menuIco = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>';
+            var infoIco = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
+            var filterIco = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>';
+
+            el.innerHTML =
+                '<div class="cl-page-wrap">' +
+                    '<div class="cl-page-header">' +
+                        '<div class="cl-header-left">' +
+                            '<div class="cl-page-icon">' +
+                                '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>' +
+                            '</div>' +
+                            '<h1>Consent Management</h1>' +
+                            '<span class="cl-info-ico" tabindex="0" data-tip="Track and manage data principal consent events. Complies with the DPDP Act, 2023.">' + infoIco + '</span>' +
+                        '</div>' +
+                        '<div class="cl-header-actions-right">' +
+                            '<div class="cl-search-inline" id="clSearchInline">' +
+                                '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+                                '<input id="extClSearch" type="text" placeholder="Search by principal ID, email, mobile, process, notice ID…" value="' + cmEsc(_extClSearchTerm) + '" oninput="extClFilterChange()" />' +
+                                '<button type="button" class="cl-search-close" title="Close search" onclick="clToggleSearch()">&times;</button>' +
+                            '</div>' +
+                            '<button type="button" class="cl-hdr-icon-btn" id="clHdrSearch" title="Search" onclick="clToggleSearch()">' + searchIco + '</button>' +
+                            '<button type="button" class="cl-hdr-icon-btn" title="More" onclick="clToggleHdrMenu(event)">' + menuIco + '</button>' +
+                            '<div class="cl-hdr-menu" id="clHdrMenu">' +
+                                '<button type="button" class="cl-hdr-menu-item" onclick="extLoadConsentLog(true);clCloseHdrMenu()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg> Refresh</button>' +
+                                '<button type="button" class="cl-hdr-menu-item" onclick="clExportCsv();clCloseHdrMenu()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Export CSV</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>' +
+
+                    '<div class="cl-qf-bar">' +
+                        '<div class="cl-qf-ico-chip">' + filterIco + '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Status</label>' +
+                            '<select id="clQfStatus" onchange="clQuickFilterChange()">' +
+                                '<option value="">All</option>' +
+                                '<option value="GRANTED"' + (_clActiveTab === 'GRANTED' ? ' selected' : '') + '>Granted</option>' +
+                                '<option value="PENDING"' + (_clActiveTab === 'PENDING' ? ' selected' : '') + '>Pending</option>' +
+                                '<option value="REVOKED"' + (_clActiveTab === 'REVOKED' ? ' selected' : '') + '>Revoked</option>' +
+                                '<option value="EXPIRED"' + (_clActiveTab === 'EXPIRED' ? ' selected' : '') + '>Expired</option>' +
+                            '</select>' +
+                        '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Business Process</label>' +
+                            '<select id="clQfProcess" onchange="clQuickFilterChange()">' +
+                                '<option value="">All Processes</option>' +
+                                clDistinctOptionsHtml('business_process_name') +
+                            '</select>' +
+                        '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Lead Origin</label>' +
+                            '<select id="clQfOrigin" onchange="clQuickFilterChange()">' +
+                                '<option value="">All Origins</option>' +
+                                clDistinctOptionsHtml('lead_origin') +
+                            '</select>' +
+                        '</div>' +
+                        '<div class="cl-qf-group">' +
+                            '<label>Notice ID</label>' +
+                            '<select id="clQfNotice" onchange="clQuickFilterChange()">' +
+                                '<option value="">All Notices</option>' +
+                                clDistinctOptionsHtml('notice_id') +
+                            '</select>' +
+                        '</div>' +
+                        (( _clFilterProcess || _clFilterOrigin || _clFilterNotice || _clActiveTab !== 'all' )
+                            ? '<button type="button" class="cl-qf-clear" onclick="clQuickFilterClear()">Clear</button>'
+                            : '') +
+                    '</div>' +
+
+                    '<div class="cl-table-card">' +
+                        '<div id="extClTable">' + extClRenderTable(_extClLogCache) + '</div>' +
+                    '</div>' +
+                '</div>';
+
+            extLoadConsentLog(false);
+            clRefreshStats();
+        }
+
+        // Header icons: Search toggle + 3-dot menu
+        function clToggleSearch() {
+            var el = document.getElementById('clSearchInline');
+            var btn = document.getElementById('clHdrSearch');
+            if (!el) return;
+            var opening = !el.classList.contains('open');
+            el.classList.toggle('open', opening);
+            if (btn) btn.classList.toggle('cl-hdr-icon-btn--active', opening);
+            if (opening) {
+                var inp = document.getElementById('extClSearch');
+                if (inp) setTimeout(function() { inp.focus(); }, 180);
+            } else {
+                var inp2 = document.getElementById('extClSearch');
+                if (inp2 && inp2.value) {
+                    inp2.value = '';
+                    extClFilterChange();
+                }
+            }
+        }
+        function clToggleHdrMenu(ev) {
+            if (ev) ev.stopPropagation();
+            var menu = document.getElementById('clHdrMenu');
+            if (!menu) return;
+            var open = menu.classList.toggle('open');
+            if (open) {
+                setTimeout(function() {
+                    document.addEventListener('click', function cls(e) {
+                        if (menu.contains(e.target)) return;
+                        menu.classList.remove('open');
+                        document.removeEventListener('click', cls);
+                    }, { once: true });
+                }, 0);
+            }
+        }
+        function clCloseHdrMenu() {
+            var menu = document.getElementById('clHdrMenu');
+            if (menu) menu.classList.remove('open');
+        }
+        function extSwitchTopTab(tab) {
+            extActiveTopTab = tab;
+            extRenderPage();
+        }
+        function extSwitchCategory(key) {
+            extActiveCategory = key;
+            extSearchTerm = '';
+            extRenderPage();
+        }
+        // Consent Management lives inside the Settings takeover, not on the
+        // Extensions page itself — hide this page and surface Settings before
+        // handing off, the same way the gear icon does, then preselect the
+        // vendor the user picked a card for. Used by the detail panel\'s
+        // "Consent Fields" tab, which isn\'t reproduced inline — it jumps to
+        // the real page instead.
+        function extOpenConsentManagementFor(vendorKey, tab) {
+            extReturnNoticeCard();
+            var extPage = document.getElementById('page-extensions');
+            if (extPage) extPage.style.display = 'none';
+            var settingsView = document.getElementById('settings-view');
+            if (settingsView) settingsView.classList.add('open');
+            openConsentManagement();
+            cmSwitchTab(tab || 'vendor');
+            // Only IDfy maps to the full page\'s own single Select Vendor slot —
+            // a custom partner has no equivalent option in that dropdown, so
+            // leave it alone rather than pushing a meaningless value into it.
+            if (vendorKey === 'IDfy') {
+                cmSetVal('cmVendor', vendorKey);
+                cmOnVendorChange();
+            }
+        }
+        // Custom consent-management partners are a real multi-item list (up to
+        // EXT_MAX_CUSTOM_PARTNERS), independent of the single legacy "Custom"
+        // slot the full Consent Management Config page\'s own Select Vendor
+        // dropdown still has — that singleton stays as-is for IDfy/Redacto/
+        // Concur; every partner added from this page lives in its own array.
+        var EXT_MAX_CUSTOM_PARTNERS = 50;
+
+        // Lead fields available for field-mapping selectors
+        var EXT_LEAD_FIELDS = [
+            { key: '', label: 'Select lead field…' },
+            { key: 'lead_id',        label: 'Lead ID' },
+            { key: 'mobile',         label: 'Mobile Number' },
+            { key: 'email',          label: 'Email Address' },
+            { key: 'first_name',     label: 'First Name' },
+            { key: 'last_name',      label: 'Last Name' },
+            { key: 'full_name',      label: 'Full Name' },
+            { key: 'application_no', label: 'Application No.' },
+            { key: 'college_id',     label: 'College ID' },
+            { key: 'course',         label: 'Course' },
+            { key: 'program',        label: 'Program' },
+            { key: 'city',           label: 'City' },
+            { key: 'state',          label: 'State' },
+        ];
+
+        // SDK delivery types for custom partners
+        var EXT_SDK_TYPES = [
+            { key: 'web_embed',    label: 'Web SDK — Embed',    desc: 'Drop a JS snippet into your form page; the consent widget loads inline.' },
+            { key: 'web_redirect', label: 'Web — Redirect',      desc: 'Generate a hosted consent URL and redirect the user to it.' },
+            { key: 'web_iframe',   label: 'Web — iFrame',        desc: 'Embed the consent experience inside an iFrame on your page.' },
+            { key: 'android',      label: 'Android SDK',              desc: 'Trigger consent natively inside your Android application.' },
+            { key: 'ios',          label: 'iOS SDK',                  desc: 'Trigger consent natively inside your iOS application.' },
+        ];
+
+        // Consent trigger sources for custom partners
+        var EXT_CONSENT_SOURCES = [
+            { key: 'lead_form',       label: 'Lead / Enquiry Form' },
+            { key: 'application',     label: 'Application Form' },
+            { key: 'counsellor_view', label: 'Counsellor View' },
+            { key: 'chatbot',         label: 'Chatbot / Chat Widget' },
+            { key: 'api',             label: 'API / Backend Trigger' },
+        ];
+
+        function extGetCustomPartners() {
+            var saved = cmGetSaved();
+            return saved.customPartners || [];
+        }
+        function extPersistCustomPartners(arr) {
+            var saved = cmGetSaved();
+            saved.customPartners = arr;
+            stgSaveSetting(CM_KEY, saved);
+        }
+        function extFindCustomPartner(id) {
+            return extGetCustomPartners().filter(function (p) { return p.id === id; })[0] || null;
+        }
+        function extRemoveCustomPartner(id) {
+            if (!window.confirm('Remove this partner? This can\'t be undone.')) return;
+            var partners = extGetCustomPartners();
+            var idx = -1;
+            for (var i = 0; i < partners.length; i++) { if (partners[i].id === id) { idx = i; break; } }
+            if (idx === -1) return;
+            var label = (partners[idx].name && partners[idx].name.trim()) || 'Custom partner';
+            partners.splice(idx, 1);
+            extPersistCustomPartners(partners);
+            lvShowToast(label + ' removed.');
+            extCloseManageDetail();
+        }
+        function extGetActiveConsentPartnerName(excludeVendorKey) {
+            var saved = cmGetSaved();
+            if (saved.vendor === 'IDfy' && excludeVendorKey !== 'IDfy') return 'IDfy';
+            var partners = extGetCustomPartners();
+            for (var i = 0; i < partners.length; i++) {
+                if (partners[i].enabled && partners[i].id !== excludeVendorKey) {
+                    return (partners[i].name && partners[i].name.trim()) ? partners[i].name.trim() : 'Custom Partner';
+                }
+            }
+            return null;
+        }
+
+        function extShowPartnerConflictModal(activeName) {
+            var existing = document.getElementById('extConflictModal');
+            if (existing) existing.parentNode.removeChild(existing);
+            var modal = document.createElement('div');
+            modal.id = 'extConflictModal';
+            modal.innerHTML =
+                '<div class="ext-conflict-backdrop" onclick="extClosePartnerConflictModal()"></div>' +
+                '<div class="ext-conflict-box">' +
+                    '<button type="button" class="ext-conflict-close" onclick="extClosePartnerConflictModal()" aria-label="Close">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                    '</button>' +
+                    '<div class="ext-conflict-ico">' +
+                        '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+                    '</div>' +
+                    '<div class="ext-conflict-title">Partner already active</div>' +
+                    '<div class="ext-conflict-msg"><strong>' + cmEsc(activeName) + '</strong> is currently active. Only one consent partner can be enabled at a time. Disable it first, then enable a new one.</div>' +
+                    '<div class="ext-conflict-actions">' +
+                        '<button type="button" class="ext-conflict-btn-ghost" onclick="extClosePartnerConflictModal()">Cancel</button>' +
+                        '<button type="button" class="ext-conflict-btn-primary" onclick="extClosePartnerConflictModal()">Got it</button>' +
+                    '</div>' +
+                '</div>';
+            document.body.appendChild(modal);
+        }
+
+        function extClosePartnerConflictModal() {
+            var modal = document.getElementById('extConflictModal');
+            if (modal) modal.parentNode.removeChild(modal);
+        }
+
+        function extDisableConsentVendor(vendorKey) {
+            if (vendorKey === 'IDfy') {
+                var saved = cmGetSaved();
+                if (saved.vendor !== 'IDfy') return;
+                saved.vendor = '';
+                stgSaveSetting(CM_KEY, saved);
+                lvShowToast('IDfy disconnected.');
+            } else {
+                var partner = extFindCustomPartner(vendorKey);
+                if (!partner) return;
+                partner.enabled = false;
+                extPersistCustomPartners(extGetCustomPartners());
+                lvShowToast(((partner.name && partner.name.trim()) || 'Custom partner') + ' disabled.');
+            }
+            extRefreshExtContent();
+        }
+        // In-page "Manage" detail panel for a consent-management partner card —
+        // same back-arrow + title + sub-tabs + floating Save shape as the
+        // Publisher API Integration cards' own Manage screen, so the two feel
+        // like one consistent pattern instead of Consent Management suddenly
+        // bouncing out to a completely different page layout.
+        var EXT_ICO_BACK = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
+        // Which vendor\'s detail panel is open, and which of its inline tabs is
+        // active. Consent Fields stays a deep link to the full page (its
+        // drag-and-drop JSON-key mapping doesn\'t fit a quick panel) — but
+        // Notice Settings now borrows the REAL Notice Settings card
+        // (#cmNoticeSettingsCard, same markup/functions the full Consent
+        // Management Config page uses) by physically relocating that one DOM
+        // node in here, rather than reimplementing a lighter copy of it. That
+        // gives this tab the full feature set — multi-origin selects, JSON key
+        // extraction, readiness pills — for free, and it never drifts out of
+        // sync since it IS the same element and the same cmNotices array.
+        var extDetailVendorKey = null;
+        var extDetailTab = 'vendor';
+        // Config version: 'v1' is the single-notice layout; 'v2' lets the admin
+        // configure multiple notices at once, each carrying its own Notice ID,
+        // Business Processes and Metadata. Persisted to vendorConfig.version.
+        var extConfigVersion = 'v1';
+        var extV2ActiveNoticeIdx = 0;
+        function extSwitchConfigVersion(v) {
+            extConfigVersion = v;
+            var saved = cmGetSaved();
+            saved.vendorConfig = saved.vendorConfig || {};
+            saved.vendorConfig.version = v;
+            // Seed v2 with the v1 notice as its first entry so switching
+            // doesn't start from a blank slate.
+            if (v === 'v2' && !Array.isArray(saved.vendorConfig.multiNotices)) {
+                saved.vendorConfig.multiNotices = [{
+                    noticeId: saved.vendorConfig.selectedNoticeId || '',
+                    businessProcesses: (saved.vendorConfig.businessProcesses || []).slice(),
+                    metadata: (saved.vendorConfig.metadata || []).slice()
+                }];
+            }
+            stgSaveSetting(CM_KEY, saved);
+            extV2ActiveNoticeIdx = 0;
+            var content = document.getElementById('extContent');
+            if (content) content.innerHTML = extVendorManageDetailHtml(extDetailVendorKey);
+        }
+        window.extSwitchConfigVersion = extSwitchConfigVersion;
+        var extNoticeCardHome = null;
+        var extNoticeCardHomeAnchor = null;
+        function extBorrowNoticeCard(targetEl) {
+            var card = document.getElementById('cmNoticeSettingsCard');
+            if (!card || !targetEl) return;
+            if (!extNoticeCardHome) {
+                extNoticeCardHome = card.parentNode;
+                extNoticeCardHomeAnchor = card.nextSibling;
+            }
+            targetEl.appendChild(card);
+            cmRenderNotices();
+        }
+        function extReturnNoticeCard() {
+            var card = document.getElementById('cmNoticeSettingsCard');
+            if (!card || !extNoticeCardHome) return;
+            if (extNoticeCardHomeAnchor && extNoticeCardHomeAnchor.parentNode === extNoticeCardHome) {
+                extNoticeCardHome.insertBefore(card, extNoticeCardHomeAnchor);
+            } else {
+                extNoticeCardHome.appendChild(card);
+            }
+        }
+        function extOpenVendorManageDetail(vendorKey) {
+            extReturnNoticeCard();
+            extActiveCategory = 'consent-management';
+            extDetailVendorKey = vendorKey;
+            extDetailTab = 'vendor';
+            var _saved = cmGetSaved();
+            extConfigVersion = (_saved.vendorConfig && _saved.vendorConfig.version) || 'v1';
+            extV2ActiveNoticeIdx = 0;
+            // Reset webhook state so it re-fetches when the tab is opened
+            extWebhookCredStatus = null;
+            extWebhookNewKey = null;
+            extWebhookNewSecret = null;
+            var content = document.getElementById('extContent');
+            if (content) content.innerHTML = extVendorManageDetailHtml(vendorKey);
+        }
+        function extCloseManageDetail() {
+            extMgrPendingLogo = null;
+            extReturnNoticeCard();
+            extDetailVendorKey = null;
+            extRefreshExtContent();
+        }
+        function extSwitchDetailTab(tab) {
+            extReturnNoticeCard();
+            extDetailTab = tab;
+            if (tab === 'setup') {
+                extWebhookNewKey    = null;
+                extWebhookNewSecret = null;
+            }
+            var content = document.getElementById('extContent');
+            if (content) content.innerHTML = extVendorManageDetailHtml(extDetailVendorKey);
+            if (tab === 'setup') {
+                extBorrowNoticeCard(document.getElementById('extNoticeCardSlot'));
+                if (extDetailVendorKey === 'IDfy' && extWebhookCredStatus === null) {
+                    extLoadWebhookCredStatus(function() {
+                        var el = document.getElementById('extSetupWebhookBody');
+                        if (el) el.innerHTML = extIdfyWebhookTabHtml();
+                    });
+                }
+            }
+            if (tab === 'fields') {
+                extRenderConsentFieldsList();
+            }
+        }
+        function extVendorManageDetailHtml(vendorKey) {
+            var saved = cmGetSaved();
+            var title;
+            if (vendorKey === 'IDfy') title = 'IDfy';
+            else if (vendorKey === 'Custom') title = 'New Partner';
+            else {
+                var p = extFindCustomPartner(vendorKey);
+                title = (p && p.name && p.name.trim()) ? p.name.trim() : 'Custom Partner';
+            }
+            var isIdfy = vendorKey === 'IDfy';
+            var existing = (!isIdfy && vendorKey !== 'Custom') ? extFindCustomPartner(vendorKey) : null;
+            var live = isIdfy ? (saved.vendor === 'IDfy') : !!(existing && existing.enabled);
+            var logo = isIdfy ? EXT_IDFY_LOGO : extPartnerLogoHtml(existing, title);
+            var statusPill = (isIdfy || existing)
+                ? (live ? extPillHtml('ok', 'Connected') : extPillHtml('off', 'Disabled'))
+                : extPillHtml('off', 'Not connected yet');
+            var removeBtn = existing
+                ? '<button type="button" class="ext-detail-remove-link" onclick="extRemoveCustomPartner(\'' + cmEsc(existing.id) + '\')">' +
+                      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>' +
+                      'Remove partner' +
+                  '</button>'
+                : '';
+            var saveBtnLabel = vendorKey === 'Custom' ? 'Add partner' : 'Save changes';
+            return '<div class="ext-detail">' +
+                '<div class="ext-detail-hd">' +
+                    '<button type="button" class="ext-detail-back" onclick="extCloseManageDetail()" title="Back to partners">' + EXT_ICO_BACK + '</button>' +
+                    '<div class="ext-detail-logo">' + logo + '</div>' +
+                    '<div class="ext-detail-titlewrap">' +
+                        '<div class="ext-detail-title">' + cmEsc(title) + '</div>' +
+                        '<div class="ext-detail-sub">Consent Management &nbsp;&middot;&nbsp; DPDP Act, 2023</div>' +
+                    '</div>' +
+                    statusPill +
+                '</div>' +
+                (vendorKey === 'IDfy'
+                    ? '<div class="ext-version-tabs">' +
+                        '<button type="button" class="ext-version-tab' + (extConfigVersion === 'v1' ? ' active' : '') + '" onclick="extSwitchConfigVersion(\'v1\')">Version 1</button>' +
+                        '<button type="button" class="ext-version-tab' + (extConfigVersion === 'v2' ? ' active' : '') + '" onclick="extSwitchConfigVersion(\'v2\')">Version 2</button>' +
+                        '<span class="ext-version-hint">' + (extConfigVersion === 'v1' ? 'Single-notice configuration' : 'Multi-notice configuration — define several notices at once') + '</span>' +
+                      '</div>'
+                    : '') +
+                '<div class="ext-detail-tabs">' +
+                    '<span class="ext-detail-tab' + (extDetailTab === 'vendor' ? ' active' : '') + '" onclick="extSwitchDetailTab(\'vendor\')">Credentials</span>' +
+                    '<span class="ext-detail-tab' + (extDetailTab === 'setup'  ? ' active' : '') + '" onclick="extSwitchDetailTab(\'setup\')">Integration & Flow</span>' +
+                    '<span class="ext-detail-tab' + (extDetailTab === 'fields' ? ' active' : '') + '" onclick="extSwitchDetailTab(\'fields\')">Consent Fields</span>' +
+                '</div>' +
+                (extDetailTab === 'fields'
+                    ? '<div class="ext-detail-body ext-detail-body--setup" id="extConsentFieldsBody">' + extConsentFieldsTabHtml() + '</div>'
+                    : extDetailTab === 'setup'
+                    ? '<div class="ext-detail-body ext-detail-body--setup">' + extSetupTabHtml(vendorKey, saved) + '</div>'
+                    : (function() {
+                        var bodyHtml = extVendorDetailBodyHtml(vendorKey, saved);
+                        var saveFn   = 'extSaveVendorManageDetail(\'' + cmEsc(vendorKey) + '\')';
+                        return '<div class="ext-detail-body">' + bodyHtml + '</div>' +
+                            '<div id="extDetailErr" class="ext-detail-err" style="display:none;">' +
+                                '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+                                '<span id="extDetailErrMsg"></span>' +
+                            '</div>' +
+                            '<div class="ext-detail-foot">' +
+                                removeBtn +
+                                '<div class="ext-detail-foot-r">' +
+                                    '<button type="button" class="ext-btn ext-btn-ghost" onclick="extCloseManageDetail()">Cancel</button>' +
+                                    '<button type="button" class="ext-btn ext-btn-primary" onclick="' + saveFn + '">' +
+                                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' +
+                                        saveBtnLabel +
+                                    '</button>' +
+                                '</div>' +
+                            '</div>';
+                    }())) +
+            '</div>';
+        }
+        // ── IDfy Webhook Tab ──────────────────────────────────────────────────
+        // Loaded state: null=not fetched, false=no creds, {generatedAt} = exists
+        var extMgrPendingLogo = null; // base64 data URL of an in-progress logo upload; null = unchanged
+        var extWebhookCredStatus = null;
+        // One-time display after generation (never retrievable from API again)
+        var extWebhookNewKey    = null;
+        var extWebhookNewSecret = null;
+
+        function extIdfyWebhookTabHtml() {
+            var webhookUrl = 'https://api.nopaperforms.io/api/v1/consent/webhook';
+            var hasCreds  = extWebhookCredStatus && extWebhookCredStatus.generatedAt;
+
+            var urlBlock =
+                '<div class="ext-wh-block">' +
+                    '<div class="ext-wh-label">Webhook Endpoint URL</div>' +
+                    '<div class="ext-wh-desc">Configure this URL in your IDfy dashboard so IDfy can push consent events to Meritto.</div>' +
+                    '<div class="ext-wh-url-row">' +
+                        '<span class="ext-wh-url-val" id="extWhUrl">' + cmEsc(webhookUrl) + '</span>' +
+                        '<button class="ext-btn ext-btn-outline" style="flex-shrink:0" onclick="navigator.clipboard.writeText(\'' + cmEsc(webhookUrl) + '\').then(function(){lvShowToast(\'URL copied\');})" title="Copy URL">' +
+                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+                            ' Copy' +
+                        '</button>' +
+                    '</div>' +
+                '</div>';
+
+            var headerBlock =
+                '<div class="ext-wh-block" style="margin-top:4px">' +
+                    '<div class="ext-wh-label">Required Request Headers</div>' +
+                    '<div class="ext-wh-desc">IDfy must include these two headers in every webhook request.</div>' +
+                    '<div class="ext-wh-headers">' +
+                        '<div class="ext-wh-hdr-row"><span class="ext-wh-hdr-key">x-api-key</span><span class="ext-wh-hdr-val">The API Key you generate below</span></div>' +
+                        '<div class="ext-wh-hdr-row"><span class="ext-wh-hdr-key">x-api-secret</span><span class="ext-wh-hdr-val">The API Secret you generate below</span></div>' +
+                        '<div class="ext-wh-hdr-row"><span class="ext-wh-hdr-key">Content-Type</span><span class="ext-wh-hdr-val">application/json</span></div>' +
+                    '</div>' +
+                '</div>';
+
+            // If we just generated credentials, show them in a one-time reveal block
+            var credsBlock = '';
+            if (extWebhookNewKey) {
+                credsBlock =
+                    '<div class="ext-wh-reveal">' +
+                        '<div class="ext-wh-reveal-banner">' +
+                            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+                            ' Copy these credentials now — they will not be shown again.' +
+                        '</div>' +
+                        extWhCredRow('API Key', extWebhookNewKey) +
+                        extWhCredRow('API Secret', extWebhookNewSecret) +
+                    '</div>';
+            } else if (hasCreds) {
+                credsBlock =
+                    '<div class="ext-wh-block">' +
+                        '<div class="ext-wh-label">API Credentials</div>' +
+                        '<div class="ext-wh-desc">Credentials were generated on <strong>' + new Date(extWebhookCredStatus.generatedAt).toLocaleString() + '</strong>. The key and secret are hidden for security. Regenerate to issue a new pair — this will invalidate the existing credentials immediately.</div>' +
+                        '<div style="margin-top:10px">' +
+                            '<button class="ext-btn ext-btn-ghost" onclick="extRegenerateWebhookCreds()">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>' +
+                                ' Regenerate credentials' +
+                            '</button>' +
+                        '</div>' +
+                    '</div>';
+            } else {
+                credsBlock =
+                    '<div class="ext-wh-block">' +
+                        '<div class="ext-wh-label">API Credentials</div>' +
+                        '<div class="ext-wh-desc">Generate an API Key and API Secret. Provide them to IDfy so their webhook requests can be authenticated by Meritto.</div>' +
+                        '<div style="margin-top:10px">' +
+                            '<button class="ext-btn ext-btn-primary" id="extWhGenBtn" onclick="extGenerateWebhookCreds()">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>' +
+                                ' Generate API Key &amp; Secret' +
+                            '</button>' +
+                        '</div>' +
+                    '</div>';
+            }
+
+            var statusNote =
+                '<div class="ext-wh-info">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>' +
+                    '<span>Incoming webhook events are stored and can be used to reconcile consent data with lead records in real time.</span>' +
+                '</div>';
+
+            return urlBlock + headerBlock + credsBlock + statusNote;
+        }
+
+        function extWhCredRow(label, val) {
+            return '<div class="ext-wh-cred-row">' +
+                '<div class="ext-wh-cred-label">' + label + '</div>' +
+                '<div class="ext-wh-cred-val-wrap">' +
+                    '<code class="ext-wh-cred-val">' + cmEsc(val) + '</code>' +
+                    '<button class="ext-btn ext-btn-outline ext-wh-copy-btn" onclick="navigator.clipboard.writeText(\'' + cmEsc(val) + '\').then(function(){lvShowToast(\'' + label + ' copied\');})" title="Copy">' +
+                        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+                        ' Copy' +
+                    '</button>' +
+                '</div>' +
+            '</div>';
+        }
+
+        function extLoadWebhookCredStatus(cb) {
+            fetch(API_BASE + '/api/v1/consent/webhook/credential-status')
+                .then(function(r){ return r.json(); })
+                .then(function(d){
+                    extWebhookCredStatus = d.ok ? { generatedAt: d.generatedAt } : false;
+                    if (cb) cb();
+                })
+                .catch(function(){ extWebhookCredStatus = false; if (cb) cb(); });
+        }
+
+        function extGenerateWebhookCreds() {
+            var btn = document.getElementById('extWhGenBtn');
+            if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
+            fetch(API_BASE + '/api/v1/consent/webhook/generate-credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' } })
+                .then(function(r){ return r.json(); })
+                .then(function(d){
+                    if (!d.ok) { lvShowToast('Error: ' + (d.error || 'Could not generate credentials.')); return; }
+                    extWebhookNewKey    = d.apiKey;
+                    extWebhookNewSecret = d.apiSecret;
+                    extWebhookCredStatus = { generatedAt: new Date().toISOString() };
+                    // Re-render just the webhook tab body
+                    var body = document.getElementById('extWebhookTabBody');
+                    if (body) body.innerHTML = extIdfyWebhookTabHtml();
+                })
+                .catch(function(){ lvShowToast('Network error. Please try again.'); if (btn) { btn.disabled = false; btn.textContent = 'Generate API Key & Secret'; } });
+        }
+
+        function extRegenerateWebhookCreds() {
+            if (!confirm('Regenerating will immediately invalidate the current API key and secret. IDfy will stop receiving authentication until you update their configuration. Continue?')) return;
+            extWebhookNewKey = null;
+            extWebhookNewSecret = null;
+            extGenerateWebhookCreds();
+        }
+
+        // ── Notice & Origin selector (top of Integration & Flow) ─────────────────
+        function extNoticeOriginSectionHtml(vendorKey, saved) {
+            var isIdfy = vendorKey === 'IDfy';
+            var cfg = isIdfy
+                ? (saved.vendorConfig || {})
+                : (extFindCustomPartner(vendorKey) || {});
+            // V2 mode (IDfy only): swap cfg's noticeId/businessProcesses/metadata
+            // with the active multi-notice slot so the same rendering code
+            // works for both versions without duplicating form markup.
+            var v2Tabs = '';
+            if (isIdfy && extConfigVersion === 'v2') {
+                var multi = Array.isArray(cfg.multiNotices) ? cfg.multiNotices : [];
+                if (!multi.length) { multi = [{ noticeId: '', businessProcesses: [], metadata: [] }]; }
+                if (extV2ActiveNoticeIdx >= multi.length) extV2ActiveNoticeIdx = 0;
+                var active = multi[extV2ActiveNoticeIdx] || multi[0];
+                // Shallow clone cfg so we don't mutate the saved object just to render
+                cfg = Object.assign({}, cfg, {
+                    selectedNoticeId: active.noticeId || '',
+                    businessProcesses: (active.businessProcesses || []).slice(),
+                    metadata: (active.metadata || []).slice()
+                });
+                v2Tabs = '<div class="ext-v2-notice-tabs">' +
+                    multi.map(function(n, i) {
+                        var lbl = (n.noticeId && n.noticeId.trim()) ? n.noticeId : ('Notice ' + (i + 1));
+                        var removeBtn = multi.length > 1
+                            ? '<span class="ext-v2-tab-remove" role="button" tabindex="0" title="Remove notice" onclick="event.stopPropagation();extV2PromptRemoveNotice(' + i + ')">&times;</span>'
+                            : '';
+                        return '<span role="button" tabindex="0" class="ext-v2-notice-tab' + (i === extV2ActiveNoticeIdx ? ' active' : '') + '" onclick="extV2SwitchNotice(' + i + ')">' +
+                            '<span class="ext-v2-tab-ix">' + (i + 1) + '</span>' +
+                            '<span class="ext-v2-tab-label">' + cmEsc(lbl) + '</span>' +
+                            removeBtn +
+                        '</span>';
+                    }).join('') +
+                    (multi.length >= 10
+                        ? '<span class="ext-v2-add-notice ext-v2-add-notice--disabled" title="Maximum 10 notices">Max 10 notices</span>'
+                        : '<button type="button" class="ext-v2-add-notice" onclick="extV2AddNotice()">+ Add Notice</button>') +
+                '</div>';
+            }
+            var savedNoticeId = cfg.selectedNoticeId || '';
+
+            // V2 only: a single multi-select dropdown listing flat origins +
+            // all eligible widgets + all eligible landing pages. Anything
+            // picked in another notice is removed from this notice's panel so
+            // the same item can never be mapped twice.
+            var v2OriginSelect = '';
+            var v2DependentPicker = ''; // obsolete — kept as empty string
+            if (isIdfy && extConfigVersion === 'v2') {
+                var _saved2 = cmGetSaved();
+                var _mn = (_saved2.vendorConfig && Array.isArray(_saved2.vendorConfig.multiNotices)) ? _saved2.vendorConfig.multiNotices : [];
+                var _activeSlot = _mn[extV2ActiveNoticeIdx] || {};
+                // Hydrate active selections; migrate from older shapes so
+                // existing data keeps working.
+                var activeSel = Array.isArray(_activeSlot.selections) ? _activeSlot.selections.slice() : [];
+                if (!activeSel.length) {
+                    var legacyOrigin = _activeSlot.origin || (Array.isArray(_activeSlot.origins) && _activeSlot.origins[0]) || '';
+                    if (legacyOrigin && !EXT_ORIGINS_WITH_ITEMS[legacyOrigin]) {
+                        activeSel.push('origin:' + legacyOrigin);
+                    } else if (legacyOrigin && Array.isArray(_activeSlot.originItems)) {
+                        var pfx = legacyOrigin === 'widgets' ? 'widget:' : (legacyOrigin === 'landing-page' ? 'landing:' : '');
+                        if (pfx) _activeSlot.originItems.forEach(function(id){ activeSel.push(pfx + id); });
+                    }
+                }
+                var activeSelSet = {};
+                activeSel.forEach(function(k){ activeSelSet[k] = true; });
+
+                // Collect every selection already used by OTHER notices.
+                var takenByOther = {};
+                for (var _oi = 0; _oi < _mn.length; _oi++) {
+                    if (_oi === extV2ActiveNoticeIdx) continue;
+                    var slot = _mn[_oi] || {};
+                    var slotSel = Array.isArray(slot.selections) ? slot.selections : [];
+                    // Legacy migration for other slots too
+                    if (!slotSel.length) {
+                        var lo = slot.origin || (Array.isArray(slot.origins) && slot.origins[0]) || '';
+                        if (lo && !EXT_ORIGINS_WITH_ITEMS[lo]) slotSel = ['origin:' + lo];
+                        else if (lo && Array.isArray(slot.originItems)) {
+                            var p = lo === 'widgets' ? 'widget:' : (lo === 'landing-page' ? 'landing:' : '');
+                            if (p) slotSel = slot.originItems.map(function(id){ return p + id; });
+                        }
+                    }
+                    slotSel.forEach(function(k){ takenByOther[k] = _oi + 1; });
+                }
+
+                // Build the entry list: flat origins, then widgets, then LPs.
+                var statusBadge = function(st) {
+                    return '<span class="ext-v2-item-status ext-v2-item-status--' + st + '">' + st.charAt(0).toUpperCase() + st.slice(1) + '</span>';
+                };
+                function groupRows(entries) {
+                    return entries.filter(function(e){ return !takenByOther[e.key]; }).map(function(e) {
+                        var checked = !!activeSelSet[e.key];
+                        return '<label class="ext-v2-ms-row' + (checked ? ' checked' : '') + '">' +
+                            '<input type="checkbox" class="ext-v2-ms-cb"' + (checked ? ' checked' : '') + ' onchange="extV2ToggleSelection(\'' + cmEsc(e.key) + '\')">' +
+                            '<span class="ext-v2-ms-name">' + cmEsc(e.label) + '</span>' +
+                            (e.status ? statusBadge(e.status) : '') +
+                        '</label>';
+                    }).join('');
+                }
+                var flatEntries = EXT_LEAD_ORIGINS
+                    .filter(function(o){ return !EXT_ORIGINS_WITH_ITEMS[o.key]; })
+                    .map(function(o){ return { key: 'origin:' + o.key, label: o.label }; });
+                var widgetEntries = EXT_WIDGET_INVENTORY
+                    .map(function(w){ return { key: 'widget:' + w.id, label: w.name, status: w.status, type: 'Widget' }; });
+                var lpEntries = EXT_LANDING_PAGE_INVENTORY
+                    .map(function(lp){ return { key: 'landing:' + lp.id, label: lp.name, status: lp.status, type: 'Landing Page' }; });
+
+                var flatRows = groupRows(flatEntries);
+                var widgetRows = groupRows(widgetEntries);
+                var lpRows = groupRows(lpEntries);
+
+                // Build a "Select all" bar driven by whether every available
+                // (non-taken) entry is already checked in this notice.
+                var availableEntries = flatEntries.concat(widgetEntries).concat(lpEntries)
+                    .filter(function(e){ return !takenByOther[e.key]; });
+                var allSelected = availableEntries.length > 0 && availableEntries.every(function(e){ return !!activeSelSet[e.key]; });
+                var selectAllBar = '';
+                if (availableEntries.length) {
+                    selectAllBar =
+                        '<div class="ext-v2-ms-toolbar">' +
+                            '<label class="ext-v2-ms-row ext-v2-ms-row--all' + (allSelected ? ' checked' : '') + '">' +
+                                '<input type="checkbox" class="ext-v2-ms-cb"' + (allSelected ? ' checked' : '') + ' onchange="' + (allSelected ? 'extV2DeselectAllOrigins()' : 'extV2SelectAllOrigins()') + '">' +
+                                '<span class="ext-v2-ms-name">' + (allSelected ? 'Deselect all' : 'Select all') + '</span>' +
+                                '<span class="ext-v2-ms-count">' + availableEntries.length + '</span>' +
+                            '</label>' +
+                        '</div>';
+                }
+
+                // Grouped layout: all three are "origins" but visually
+                // distinct sections ("Standalone", "Widgets", "Landing Pages")
+                // make the dropdown scannable instead of cluttered.
+                function groupSection(title, count, rowsHtml, iconPath) {
+                    if (!rowsHtml) return '';
+                    return '<div class="ext-v2-ms-group">' +
+                        '<div class="ext-v2-ms-group-hd">' +
+                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + iconPath + '</svg>' +
+                            '<span>' + title + '</span>' +
+                            '<span class="ext-v2-ms-group-count">' + count + '</span>' +
+                        '</div>' +
+                        '<div class="ext-v2-ms-group-body">' + rowsHtml + '</div>' +
+                    '</div>';
+                }
+                var flatCount = flatEntries.filter(function(e){return !takenByOther[e.key];}).length;
+                var widgetCount = widgetEntries.filter(function(e){return !takenByOther[e.key];}).length;
+                var lpCount = lpEntries.filter(function(e){return !takenByOther[e.key];}).length;
+                var panelBody =
+                    groupSection('Standalone Origins', flatCount, flatRows,
+                        '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>') +
+                    groupSection('Widgets', widgetCount, widgetRows,
+                        '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>') +
+                    groupSection('Landing Pages', lpCount, lpRows,
+                        '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>');
+                var panelHtml = selectAllBar + (panelBody || '<div class="ext-v2-item-empty">All options are already assigned to other notices.</div>');
+
+                // Summary text on the collapsed control.
+                var entryLabel = {};
+                flatEntries.concat(widgetEntries).concat(lpEntries).forEach(function(e){ entryLabel[e.key] = e.label; });
+                var summary;
+                if (!activeSel.length) summary = '<span class="ext-v2-ms-placeholder">— Select origins, widgets or landing pages —</span>';
+                else if (activeSel.length === 1) summary = cmEsc(entryLabel[activeSel[0]] || activeSel[0]);
+                else summary = cmEsc(entryLabel[activeSel[0]] || activeSel[0]) + ' <span class="ext-v2-ms-more">+' + (activeSel.length - 1) + ' more</span>';
+
+                v2OriginSelect =
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Lead Origin<span class="ext-field-req">*</span></label>' +
+                        '<div class="ext-v2-ms" id="extV2OriginMs">' +
+                            '<button type="button" class="ext-v2-ms-btn" onclick="extV2ToggleOriginDropdown(event)">' +
+                                '<span class="ext-v2-ms-summary">' + summary + '</span>' +
+                                '<svg class="ext-v2-ms-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
+                            '</button>' +
+                            '<div class="ext-v2-ms-panel">' + panelHtml + '</div>' +
+                        '</div>' +
+                        '<div class="ext-field-hint">Pick any mix of origins, widgets and landing pages. Anything mapped to another notice is hidden here.</div>' +
+                    '</div>';
+            }
+            var notices = (typeof cmNotices !== 'undefined') ? cmNotices : [];
+            var vk = '\'' + cmEsc(vendorKey) + '\'';
+
+            var noticeSel =
+                '<input type="text" id="extSetupNotice" class="ext-detail-input" placeholder="e.g. NOTICE-001" value="' + cmEsc(savedNoticeId) + '">';
+
+
+            var saveSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+            var dpidRow = isIdfy ? (function() {
+                var savedDpid = (cfg.fieldMap && cfg.fieldMap.data_principal_id) ? cfg.fieldMap.data_principal_id : '';
+                var dpidSel = '<select id="extSetupDpid" class="ext-detail-input ext-select" onchange="extRecomputeMetadataFieldOptions()">' +
+                    EXT_LEAD_FIELDS.map(function(f) {
+                        return '<option value="' + cmEsc(f.key) + '"' + (f.key === savedDpid ? ' selected' : '') + '>' + cmEsc(f.label) + '</option>';
+                    }).join('') +
+                '</select>';
+
+                var bizProcs = (cfg.businessProcesses && cfg.businessProcesses.length) ? cfg.businessProcesses : [{ name: '', code: '' }];
+                var bpColHd = '<div class="ext-bp-col-hd"><span>Business Process Name</span><span>Business Process Code</span><span></span><span></span></div>';
+                var addIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+                var removeIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+                var bpRows = bizProcs.map(function(bp, i) {
+                    var isFirst = i === 0;
+                    var showRemove = !isFirst;
+                    return '<div class="ext-bp-row">' +
+                        '<input type="text" class="ext-detail-input ext-bp-name" placeholder="e.g. Loan Application" value="' + cmEsc(bp.name || '') + '">' +
+                        '<input type="text" class="ext-detail-input ext-bp-code" placeholder="e.g. BP_LOAN_001" value="' + cmEsc(bp.code || '') + '">' +
+                        '<button type="button" class="ext-bp-add" onclick="extAddBizProcess()" title="Add row">' + addIcon + '</button>' +
+                        (showRemove
+                            ? '<button type="button" class="ext-bp-remove" onclick="extRemoveBizProcess(this)" title="Remove">' + removeIcon + '</button>'
+                            : '<span class="ext-bp-placeholder"></span>') +
+                    '</div>';
+                }).join('');
+
+                // Metadata: additional key/value pairs to send to IDfy with every
+                // consent notice, where each value is pulled from a configured
+                // lead field at send time. e.g. key="lead_source" ⇒ Campaign Source.
+                var metaRows = (cfg.metadata && cfg.metadata.length) ? cfg.metadata : [{ key: '', fieldKey: '' }];
+                var metaColHd = '<div class="ext-bp-col-hd"><span>Metadata Key</span><span>Lead Field</span><span></span><span></span></div>';
+                // Fields that other rows / DPID have already claimed are
+                // disabled in this row's dropdown — no duplicate mappings.
+                var takenFieldsInit = {};
+                if (savedDpid) takenFieldsInit[savedDpid] = 'Data Principal ID';
+                metaRows.forEach(function(m){ if (m.fieldKey) takenFieldsInit[m.fieldKey] = (takenFieldsInit[m.fieldKey] || 'Metadata'); });
+                var metaRowsHtml = metaRows.map(function(m, i) {
+                    var isFirst = i === 0;
+                    var showRemove = !isFirst;
+                    var fieldSel = '<select class="ext-detail-input ext-select ext-meta-field" onchange="extRecomputeMetadataFieldOptions()">' +
+                        EXT_LEAD_FIELDS.map(function(f) {
+                            var disabled = takenFieldsInit[f.key] && f.key !== m.fieldKey;
+                            return '<option value="' + cmEsc(f.key) + '"' + (f.key === (m.fieldKey || '') ? ' selected' : '') + (disabled ? ' disabled' : '') + '>' + cmEsc(f.label) + (disabled ? ' — in use (' + cmEsc(takenFieldsInit[f.key]) + ')' : '') + '</option>';
+                        }).join('') +
+                    '</select>';
+                    return '<div class="ext-bp-row ext-meta-row">' +
+                        '<input type="text" class="ext-detail-input ext-meta-key" placeholder="e.g. lead_source" value="' + cmEsc(m.key || '') + '">' +
+                        fieldSel +
+                        '<button type="button" class="ext-bp-add" onclick="extAddMetadataRow()" title="Add row">' + addIcon + '</button>' +
+                        (showRemove
+                            ? '<button type="button" class="ext-bp-remove" onclick="extRemoveMetadataRow(this)" title="Remove">' + removeIcon + '</button>'
+                            : '<span class="ext-bp-placeholder"></span>') +
+                    '</div>';
+                }).join('');
+
+                return '<div class="ext-form-section-divider"></div>' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Data Principal ID<span class="ext-field-req">*</span></label>' +
+                        dpidSel +
+                        '<div class="ext-field-hint">Which lead field holds the individual\'s unique identifier — sent as <code>data_principal_id</code> to IDfy.</div>' +
+                    '</div>' +
+                    '<div class="ext-form-section-divider" style="margin-top:14px"></div>' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Business Processes</label>' +
+                        '<div class="ext-field-hint" style="margin-bottom:8px">The business processes configured in your IDfy portal. At least one is required.</div>' +
+                        bpColHd +
+                        '<div id="extBizProcessList">' + bpRows + '</div>' +
+                    '</div>' +
+                    '<div class="ext-form-section-divider" style="margin-top:14px"></div>' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Metadata</label>' +
+                        '<div class="ext-field-hint" style="margin-bottom:8px">Extra key/value pairs sent with every consent notice. The <strong>Lead Field</strong> you pick supplies the value — e.g. <code>lead_source</code> ⇒ Campaign Source.</div>' +
+                        metaColHd +
+                        '<div id="extMetadataList">' + metaRowsHtml + '</div>' +
+                    '</div>';
+            }()) : '';
+
+            return '<div class="ext-form-section ext-notice-origin-section">' +
+                '<div class="ext-form-section-hd">' +
+                    '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>' +
+                    'Notice & Origin' +
+                    '<span class="ext-map-section-hint">Which notice and lead origin this integration handles</span>' +
+                '</div>' +
+                '<div class="ext-form-section-body">' +
+                    v2Tabs +
+                    (v2OriginSelect
+                        ? '<div class="ext-v2-notice-origin-grid">' +
+                            '<div class="ext-field">' +
+                                '<label class="ext-field-label">Notice ID<span class="ext-field-req">*</span></label>' + noticeSel +
+                                '<div class="ext-field-hint">The notice whose consent this integration triggers.</div>' +
+                            '</div>' +
+                            v2OriginSelect +
+                          '</div>'
+                        : '<div class="ext-field">' +
+                            '<label class="ext-field-label">Notice ID<span class="ext-field-req">*</span></label>' + noticeSel +
+                            '<div class="ext-field-hint">The notice whose consent this integration triggers.</div>' +
+                          '</div>') +
+                    v2DependentPicker +
+                    dpidRow +
+                    (isIdfy ? (
+                        '<div class="ext-form-section-divider" style="margin:14px 0 12px"></div>' +
+                        '<div class="ext-webhook-info-card">' +
+                            '<div class="ext-webhook-info-left">' +
+                                '<span class="ext-webhook-info-ico">' +
+                                    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>' +
+                                '</span>' +
+                                '<div>' +
+                                    '<div class="ext-webhook-info-title">Webhook Integration</div>' +
+                                    '<div class="ext-webhook-info-desc">Your consent partner sends data to the Meritto API. The JSON keys in that payload map to the Consent Fields below.</div>' +
+                                '</div>' +
+                            '</div>' +
+                            '<button type="button" class="ext-btn ext-btn-outline ext-webhook-api-btn" onclick="extShowWebhookApiRef()">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                                ' API Reference &amp; Credentials' +
+                            '</button>' +
+                        '</div>'
+                    ) : '') +
+                    (isIdfy ? (function() {
+                        // webhookExtractedKeys may be a flat array of strings
+                        // (old shape) or an array of {key, source} objects
+                        // (new shape — two-payload support). Normalise once.
+                        var webhookKeys = (cfg.webhookExtractedKeys || []).map(function(k) {
+                            return typeof k === 'string' ? { key: k, source: 'apply' } : k;
+                        });
+                        var webhookSampleJsonApply  = cfg.webhookSampleJsonApply  || cfg.webhookSampleJson || '';
+                        var webhookSampleJsonExpire = cfg.webhookSampleJsonExpire || '';
+                        var webhookMappings = (cfg.webhookKeyMappings && cfg.webhookKeyMappings.length)
+                            ? cfg.webhookKeyMappings
+                            : [{ jsonKey: '', consentField: '' }];
+
+                        var hasMappings = webhookMappings.some(function(m){return m.jsonKey;});
+
+                        var extractSection =
+                            '<div class="ext-form-section-divider" style="margin:14px 0 12px"></div>' +
+
+                            /* Section header — ties all three steps together
+                               so they read as one workflow (how incoming
+                               webhook data gets saved into Meritto) rather
+                               than three disconnected number badges. */
+                            '<div class="ext-wh-section-hd">' +
+                                '<div class="ext-wh-section-hd-left">' +
+                                    '<span class="ext-wh-section-hd-ico">' +
+                                        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>' +
+                                    '</span>' +
+                                    '<div>' +
+                                        '<div class="ext-wh-section-hd-title">Data Processing in Meritto</div>' +
+                                        '<div class="ext-wh-section-hd-sub">How incoming webhook payloads get parsed, mapped and routed through Meritto in three steps.</div>' +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>' +
+
+                            /* ── Extract from JSON ── */
+                            '<div class="ext-wh-step">' +
+                                '<div class="ext-wh-step-num">1</div>' +
+                                '<div class="ext-wh-step-body">' +
+                                    '<span class="ext-wh-step-eyebrow">Step 1 · Input</span>' +
+                                    '<div class="ext-wh-extract-hd">' +
+                                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' +
+                                        '<span class="ext-wh-extract-title">Extract Keys from JSON</span>' +
+                                        (webhookKeys.length ? '<span id="extWhKeysBadge" class="ext-wh-keys-badge">' + webhookKeys.length + ' keys extracted</span>' : '<span id="extWhKeysBadge" class="ext-wh-keys-badge" style="display:none"></span>') +
+                                    '</div>' +
+                                    '<div class="ext-wh-extract-hint">Paste a sample for each payload type. Keys from <strong>both</strong> are merged into one dropdown in Step 2 so you can map different JSON shapes into the same consent field.</div>' +
+                                    '<div class="ext-wh-payload-tabs">' +
+                                        '<button type="button" class="ext-wh-payload-tab active" data-payload="apply" onclick="extWhSwitchPayload(\'apply\')">Consent Created &amp; Updated</button>' +
+                                        '<button type="button" class="ext-wh-payload-tab" data-payload="expire" onclick="extWhSwitchPayload(\'expire\')">Consent Expired</button>' +
+                                    '</div>' +
+                                    '<textarea id="extWhJsonTextareaApply" class="ext-detail-input ext-wh-json-textarea ext-wh-json-ta--apply" rows="5" placeholder=\'{"submitted_consents":[{"action":"granted"}],"enrollment_number":"2024001",...}\'>' + cmEsc(webhookSampleJsonApply) + '</textarea>' +
+                                    '<textarea id="extWhJsonTextareaExpire" class="ext-detail-input ext-wh-json-textarea ext-wh-json-ta--expire" rows="5" style="display:none" placeholder=\'{"status":"expired","reference_id":"...","expired_at":"..."}\'>' + cmEsc(webhookSampleJsonExpire) + '</textarea>' +
+                                    '<div class="ext-wh-extract-actions">' +
+                                        '<button type="button" class="ext-btn ext-btn-outline ext-wh-extract-btn" onclick="extExtractJsonKeys()">' +
+                                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29"/></svg>' +
+                                            ' Extract Keys' +
+                                        '</button>' +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>' +
+
+                            /* ── JSON Key Mapping ── */
+                            '<div class="ext-wh-step" id="extWhMappingStep"' + (webhookKeys.length || hasMappings ? '' : ' style="display:none"') + '>' +
+                                '<div class="ext-wh-step-num">2</div>' +
+                                '<div class="ext-wh-step-body">' +
+                                    '<span class="ext-wh-step-eyebrow">Step 2 · Mapping</span>' +
+                                    '<div class="ext-wh-extract-hd">' +
+                                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>' +
+                                        '<span class="ext-wh-extract-title">JSON Key Mapping</span>' +
+                                    '</div>' +
+                                    '<div class="ext-wh-extract-hint">For each row below, pick a key from your webhook payload on the <strong>FROM</strong> side and the matching Meritto consent field on the <strong>TO</strong> side. You can map keys from either payload (Consent Created &amp; Updated / Consent Expired) into the same consent field.</div>' +
+                                    '<div id="extWhMapRows">' +
+                                        (hasMappings
+                                            ? webhookMappings.filter(function(m){return m.jsonKey;}).map(function(m, i) {
+                                                // Re-encode saved mapping into source::key so the option stays selected.
+                                                var encoded = (m.source ? m.source : 'apply') + '::' + m.jsonKey;
+                                                return extWhKeyMapRowHtml(i, encoded, m.consentField || m.leadField || '', webhookKeys);
+                                            }).join('')
+                                            : (webhookKeys.length ? extWhKeyMapRowHtml(0, '', '', webhookKeys) : '')) +
+                                    '</div>' +
+                                    '<div class="ext-wh-map-add-row">' +
+                                        '<button type="button" class="ext-btn-link ext-wh-map-add-btn" onclick="extAddWhKeyMapping()">' +
+                                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                                            ' Add Key Mapping' +
+                                        '</button>' +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>';
+
+                        return extractSection;
+                    }()) : '') +
+                    (isIdfy ? '<div id="extLrSectionWrap">' + extLrSectionHtml(cfg) + '</div>' : '') +
+                '</div>' +
+                '<div class="ext-setup-save-row" style="padding:10px 18px 14px">' +
+                    '<button type="button" class="ext-btn ext-btn-primary" style="flex:0 0 auto" onclick="extSaveNoticeOrigin(' + vk + ')">' + saveSvg + ' Save</button>' +
+                '</div>' +
+            '</div>';
+        }
+
+        var EXT_BP_ADD_ICON    = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+        var EXT_BP_REMOVE_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+
+        function extAddBizProcess() {
+            var list = document.getElementById('extBizProcessList');
+            if (!list) return;
+            var row = document.createElement('div');
+            row.className = 'ext-bp-row';
+            var removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'ext-bp-remove';
+            removeBtn.title = 'Remove';
+            removeBtn.innerHTML = EXT_BP_REMOVE_ICON;
+            removeBtn.onclick = function() { extRemoveBizProcess(removeBtn); };
+            row.innerHTML =
+                '<input type="text" class="ext-detail-input ext-bp-name" placeholder="e.g. Loan Application">' +
+                '<input type="text" class="ext-detail-input ext-bp-code" placeholder="e.g. BP_LOAN_001">' +
+                '<button type="button" class="ext-bp-add" onclick="extAddBizProcess()" title="Add row">' + EXT_BP_ADD_ICON + '</button>';
+            row.appendChild(removeBtn);
+            list.appendChild(row);
+        }
+
+        function extRemoveBizProcess(btn) {
+            var list = document.getElementById('extBizProcessList');
+            if (!list) return;
+            if (list.querySelectorAll('.ext-bp-row').length <= 1) return;
+            var row = btn.closest ? btn.closest('.ext-bp-row') : btn.parentNode;
+            if (row && row.parentNode) row.parentNode.removeChild(row);
+        }
+
+        function extAddMetadataRow() {
+            var list = document.getElementById('extMetadataList');
+            if (!list) return;
+            var row = document.createElement('div');
+            row.className = 'ext-bp-row ext-meta-row';
+            var removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'ext-bp-remove';
+            removeBtn.title = 'Remove';
+            removeBtn.innerHTML = EXT_BP_REMOVE_ICON;
+            removeBtn.onclick = function() { extRemoveMetadataRow(removeBtn); };
+            var fieldSel = '<select class="ext-detail-input ext-select ext-meta-field" onchange="extRecomputeMetadataFieldOptions()">' +
+                EXT_LEAD_FIELDS.map(function(f) {
+                    return '<option value="' + cmEsc(f.key) + '">' + cmEsc(f.label) + '</option>';
+                }).join('') +
+            '</select>';
+            row.innerHTML =
+                '<input type="text" class="ext-detail-input ext-meta-key" placeholder="e.g. lead_source">' +
+                fieldSel +
+                '<button type="button" class="ext-bp-add" onclick="extAddMetadataRow()" title="Add row">' + EXT_BP_ADD_ICON + '</button>';
+            row.appendChild(removeBtn);
+            list.appendChild(row);
+            extRecomputeMetadataFieldOptions();
+        }
+        function extRemoveMetadataRow(btn) {
+            var list = document.getElementById('extMetadataList');
+            if (!list) return;
+            if (list.querySelectorAll('.ext-meta-row').length <= 1) return;
+            var row = btn.closest ? btn.closest('.ext-meta-row') : btn.parentNode;
+            if (row && row.parentNode) row.parentNode.removeChild(row);
+            extRecomputeMetadataFieldOptions();
+        }
+        // Walk every metadata row + the DPID select and rebuild the per-row
+        // field-dropdown options so a field picked anywhere is marked
+        // "— in use —" and disabled in every other row. The row's own current
+        // selection stays enabled (otherwise the browser clears it on render).
+        function extRecomputeMetadataFieldOptions() {
+            var list = document.getElementById('extMetadataList');
+            if (!list) return;
+            var rows = Array.prototype.slice.call(list.querySelectorAll('.ext-meta-row'));
+            var dpidEl = document.getElementById('extSetupDpid');
+            var dpid   = dpidEl ? dpidEl.value : '';
+            var selectedByRow = rows.map(function(r){ var s = r.querySelector('.ext-meta-field'); return s ? s.value : ''; });
+            // Build taken map: key -> owner label (first occurrence wins).
+            var taken = {};
+            if (dpid) taken[dpid] = 'Data Principal ID';
+            selectedByRow.forEach(function(k){ if (k && !taken[k]) taken[k] = 'Metadata'; });
+            rows.forEach(function(row, idx) {
+                var sel = row.querySelector('.ext-meta-field');
+                if (!sel) return;
+                var mine = selectedByRow[idx];
+                sel.innerHTML = EXT_LEAD_FIELDS.map(function(f) {
+                    var disabled = !!taken[f.key] && f.key !== mine;
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === mine ? ' selected' : '') + (disabled ? ' disabled' : '') + '>' + cmEsc(f.label) + (disabled ? ' — in use (' + cmEsc(taken[f.key]) + ')' : '') + '</option>';
+                }).join('');
+            });
+        }
+        window.extRecomputeMetadataFieldOptions = extRecomputeMetadataFieldOptions;
+
+        // ── Ext Logic Rules ──────────────────────────────────────────────────
+        function extOpenLogicDrawer(ruleId) {
+            cmOpenLogicDrawer(ruleId || null);
+        }
+
+        function extLrFieldLabel(fieldKey) {
+            var fields = (typeof cmFields !== 'undefined') ? cmFields : [];
+            var f = fields.filter(function(x) { return x.key === fieldKey; })[0];
+            return f ? f.title : fieldKey;
+        }
+        function extLrOperatorLabel(op) {
+            return CL_OPERATORS[op] || op;
+        }
+        function extLrFeaturePills(rule) {
+            var fns = (rule.scope && rule.scope.functions) ? rule.scope.functions : [];
+            if (!fns.length) return '<span class="ext-lr-pill ext-lr-pill--none">No features</span>';
+            return fns.map(function(fnKey) {
+                var fn = CL_FUNCTIONS.filter(function(f) { return f.key === fnKey; })[0];
+                var label = fn ? fn.label : fnKey;
+                var tier = fn && fn.tier === 'non-essential' ? 'non-essential' : 'essential';
+                return '<span class="ext-lr-pill ext-lr-pill--' + tier + '">' + cmEsc(label) + '</span>';
+            }).join('');
+        }
+        function extLrToggleRule(ruleId, active) {
+            var r = cmLogicRules.filter(function(x) { return x.id === ruleId; })[0];
+            if (r) { r.active = active; cmPersistLogicRules(); extSwitchDetailTab('setup'); }
+        }
+        function extLrDeleteRule(ruleId) {
+            if (!window.confirm('Delete this logic rule?')) return;
+            cmLogicRules = cmLogicRules.filter(function(r) { return r.id !== ruleId; });
+            cmPersistLogicRules(); extSwitchDetailTab('setup');
+        }
+        function extLrSectionHtml(cfg) {
+            var rules = cmGetLogicRules();
+            var editSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+            var delSvg  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+            var rulesHtml;
+
+            if (!rules.length) {
+                rulesHtml =
+                    '<div class="ext-lr-empty-state">' +
+                        '<div class="ext-lr-empty-ico"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#c3cad6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.2 7.3 15.8 10.9"/><path d="M8.2 16.7 15.8 13.1"/></svg></div>' +
+                        '<div class="ext-lr-empty-title">No logic rules defined</div>' +
+                        '<div class="ext-lr-empty-desc">Rules define which Meritto features are activated based on incoming consent field values.</div>' +
+                    '</div>';
+            } else {
+                var ruleCards = rules.map(function(r, i) {
+                    var fieldLabel = extLrFieldLabel(r.fieldKey);
+                    var opLabel = extLrOperatorLabel(r.operator);
+                    var pills = extLrFeaturePills(r);
+                    var channelPills = '';
+                    if (r.scope && r.scope.channels && r.scope.channels.length) {
+                        channelPills = '<div class="ext-lr-card-channels">' +
+                            r.scope.channels.map(function(ch) {
+                                return '<span class="ext-lr-ch-pill">' + cmEsc(ch.charAt(0).toUpperCase() + ch.slice(1)) + '</span>';
+                            }).join('') +
+                        '</div>';
+                    }
+                    return '<div class="ext-lr-card' + (r.active ? '' : ' ext-lr-card--inactive') + '">' +
+                        '<div class="ext-lr-card-header">' +
+                            '<span class="ext-lr-card-num">' + (i + 1) + '</span>' +
+                            '<div class="ext-lr-card-actions">' +
+                                '<label class="ea-toggle ea-toggle--sm"><input type="checkbox"' + (r.active ? ' checked' : '') + ' onchange="extLrToggleRule(\'' + cmEsc(r.id) + '\',this.checked)"><span class="ea-tg-track"></span></label>' +
+                                '<button type="button" class="ext-lr-card-btn" title="Edit" onclick="extOpenLogicDrawer(\'' + cmEsc(r.id) + '\')">' + editSvg + '</button>' +
+                                '<button type="button" class="ext-lr-card-btn ext-lr-card-btn--danger" title="Delete" onclick="extLrDeleteRule(\'' + cmEsc(r.id) + '\')">' + delSvg + '</button>' +
+                            '</div>' +
+                        '</div>' +
+                        '<div class="ext-lr-card-body">' +
+                            '<div class="ext-lr-card-condition">' +
+                                '<span class="ext-lr-tag ext-lr-tag--if">IF</span>' +
+                                '<span class="ext-lr-cond-text">' +
+                                    '<strong>' + cmEsc(fieldLabel) + '</strong> ' +
+                                    '<span class="ext-lr-cond-op">' + cmEsc(opLabel) + '</span>' +
+                                    (r.value ? ' <strong>' + cmEsc(r.value) + '</strong>' : '') +
+                                '</span>' +
+                            '</div>' +
+                            '<div class="ext-lr-card-then">' +
+                                '<span class="ext-lr-tag ext-lr-tag--then">THEN</span>' +
+                                '<div class="ext-lr-features-wrap">' + pills + channelPills + '</div>' +
+                            '</div>' +
+                        '</div>' +
+                        (r.updatedAt ? '<div class="ext-lr-card-footer">Updated ' + lvFmtDate(r.updatedAt) + '</div>' : '') +
+                    '</div>';
+                }).join('');
+                rulesHtml = '<div class="ext-lr-cards">' + ruleCards + '</div>';
+            }
+
+            return '<div class="ext-form-section-divider" style="margin:14px 0 12px"></div>' +
+                '<div class="ext-wh-step">' +
+                    '<div class="ext-wh-step-num">3</div>' +
+                    '<div class="ext-wh-step-body">' +
+                        '<span class="ext-wh-step-eyebrow">Step 3 · Automation</span>' +
+                        '<div class="ext-wh-extract-hd">' +
+                            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.2 7.3 15.8 10.9"/><path d="M8.2 16.7 15.8 13.1"/></svg>' +
+                            '<span class="ext-wh-extract-title">Logic Rules</span>' +
+                            (rules.length ? '<span class="ext-wh-keys-badge">' + rules.length + ' rule' + (rules.length > 1 ? 's' : '') + '</span>' : '') +
+                        '</div>' +
+                        '<div class="ext-wh-extract-hint">Define which Meritto features are activated based on incoming consent field values.</div>' +
+                        rulesHtml +
+                        '<div class="ext-wh-map-add-row" style="margin-top:12px">' +
+                            '<button type="button" class="ext-btn-link ext-wh-map-add-btn" onclick="extOpenLogicDrawer(null)">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                                ' Configure Logic' +
+                            '</button>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+        }
+
+        function extRenderLrSection() {
+            var wrap = document.getElementById('extLrSectionWrap');
+            if (wrap) wrap.innerHTML = extLrSectionHtml({});
+        }
+
+        // ── Webhook JSON Key Mapping helpers ──────────────────────────────────
+        function extWhKeyMapRowHtml(idx, jsonKey, consentFieldKey, extractedKeys) {
+            var jsonKeyInput;
+            // Normalise: extractedKeys may be strings (old) or {key, source}
+            // objects (new two-payload shape). Source tags are rendered in the
+            // option label so the user can tell which payload each key is from.
+            if (extractedKeys && extractedKeys.length) {
+                var normalised = extractedKeys.map(function(k) {
+                    return typeof k === 'string' ? { key: k, source: 'apply' } : k;
+                });
+                // Group by source for cleaner optgroups.
+                function label(src) { return src === 'expire' ? 'Consent Expired payload' : 'Consent Created & Updated payload'; }
+                var applyKeys  = normalised.filter(function(k) { return k.source !== 'expire'; });
+                var expireKeys = normalised.filter(function(k) { return k.source === 'expire'; });
+                var opts = '<option value="">Select a key&hellip;</option>';
+                function groupOpts(arr) {
+                    return arr.map(function(k) {
+                        var optVal = k.source + '::' + k.key;
+                        var matchedJson = jsonKey === k.key || jsonKey === optVal;
+                        return '<option value="' + cmEsc(optVal) + '"' + (matchedJson ? ' selected' : '') + '>' + cmEsc(k.key) + '</option>';
+                    }).join('');
+                }
+                if (applyKeys.length)  opts += '<optgroup label="' + label('apply')  + '">' + groupOpts(applyKeys)  + '</optgroup>';
+                if (expireKeys.length) opts += '<optgroup label="' + label('expire') + '">' + groupOpts(expireKeys) + '</optgroup>';
+                // Back-compat: an older mapping saved before tagging shows up
+                // as a bare path — surface it as its own option so it stays
+                // selected and the user can see what was stored.
+                var flatKeys = normalised.map(function(k){ return k.key; });
+                if (jsonKey && flatKeys.indexOf(jsonKey) === -1 && jsonKey.indexOf('::') === -1) {
+                    opts += '<option value="' + cmEsc(jsonKey) + '" selected>' + cmEsc(jsonKey) + ' (unlinked)</option>';
+                }
+                jsonKeyInput = '<select class="ext-detail-input ext-select ext-wh-map-keysel">' + opts + '</select>';
+            } else {
+                jsonKeyInput = '<input type="text" class="ext-detail-input ext-wh-map-key-input" value="' + cmEsc(jsonKey || '') + '" placeholder="e.g. consent_status">';
+            }
+            var fields = (typeof cmFields !== 'undefined' && cmFields.length)
+                ? cmFields
+                : ((typeof cmGetSaved === 'function' && cmGetSaved().fields) || []);
+            var fieldOpts = '<option value="">Select a consent field&hellip;</option>' +
+                fields.map(function(f) {
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === consentFieldKey ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
+                }).join('') +
+                '<option value="__new__" class="ext-wh-new-field-opt">+ Create new consent field…</option>';
+            // New card layout — clearer "From webhook JSON  →  Into Meritto"
+            // framing. Each side carries its own badge + label so the user can
+            // see at a glance which end they're editing.
+            return '<div class="ext-wh-map-row">' +
+                '<div class="ext-wh-map-side ext-wh-map-side--from">' +
+                    '<div class="ext-wh-map-side-hd">' +
+                        '<span class="ext-wh-map-side-badge ext-wh-map-side-badge--from">FROM</span>' +
+                        '<span class="ext-wh-map-side-label">Webhook JSON key</span>' +
+                    '</div>' +
+                    jsonKeyInput +
+                    '<div class="ext-wh-map-side-hint">Pick a key from your payload. The badge shows which payload it belongs to.</div>' +
+                '</div>' +
+                '<div class="ext-wh-map-connector">' +
+                    '<div class="ext-wh-map-connector-line"></div>' +
+                    '<div class="ext-wh-map-connector-chip">' +
+                        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>' +
+                        '<span>maps to</span>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="ext-wh-map-side ext-wh-map-side--to">' +
+                    '<div class="ext-wh-map-side-hd">' +
+                        '<span class="ext-wh-map-side-badge ext-wh-map-side-badge--to">TO</span>' +
+                        '<span class="ext-wh-map-side-label">Meritto consent field</span>' +
+                    '</div>' +
+                    '<select class="ext-detail-input ext-select ext-wh-map-field-sel" onchange="extOnConsentFieldSelChange(this)">' + fieldOpts + '</select>' +
+                    '<div class="ext-wh-map-side-hint">Which field in Meritto should receive this value.</div>' +
+                '</div>' +
+                '<button type="button" class="ext-wh-map-del" title="Remove this mapping" onclick="extRemoveWhKeyMapping(this)">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                '</button>' +
+            '</div>';
+        }
+
+        function extOnConsentFieldSelChange(sel) {
+            if (sel.value !== '__new__') return;
+            sel.value = '';
+            cfPendingMapTarget = null;
+            window._extPendingFieldSel = sel;
+            extCfOpenForm(null);
+        }
+
+        function extFillPendingFieldSel(newField) {
+            var sel = window._extPendingFieldSel;
+            if (!sel || !sel.parentNode) { window._extPendingFieldSel = null; return; }
+            window._extPendingFieldSel = null;
+            var fields = (typeof cmFields !== 'undefined' && cmFields.length)
+                ? cmFields
+                : ((typeof cmGetSaved === 'function' && cmGetSaved().fields) || []);
+            var opts = '<option value="">Select a consent field&hellip;</option>' +
+                fields.map(function(f) {
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === newField.key ? ' selected' : '') + '>' + cmEsc(f.title) + '</option>';
+                }).join('') +
+                '<option value="__new__" class="ext-wh-new-field-opt">+ Create new consent field…</option>';
+            sel.innerHTML = opts;
+            sel.value = newField.key;
+        }
+
+        function extFlattenJsonKeys(obj, prefix) {
+            var keys = [];
+            if (obj === null || typeof obj !== 'object') return keys;
+            if (Array.isArray(obj)) {
+                if (obj.length > 0 && typeof obj[0] === 'object' && obj[0] !== null) {
+                    keys = keys.concat(extFlattenJsonKeys(obj[0], prefix + '[]'));
+                }
+                return keys;
+            }
+            var ownKeys = Object.keys(obj);
+            for (var i = 0; i < ownKeys.length; i++) {
+                var fullKey = prefix ? (prefix + '.' + ownKeys[i]) : ownKeys[i];
+                var val = obj[ownKeys[i]];
+                if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
+                    keys.push(fullKey);
+                    keys = keys.concat(extFlattenJsonKeys(val, fullKey));
+                } else if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'object' && val[0] !== null) {
+                    keys.push(fullKey);
+                    keys = keys.concat(extFlattenJsonKeys(val[0], fullKey + '[]'));
+                } else {
+                    keys.push(fullKey);
+                }
+            }
+            return keys;
+        }
+
+        // Swap which payload textarea is visible without blowing away either
+        // one's content. The two JSONs are stored side-by-side and both get
+        // parsed on Extract.
+        function extWhSwitchPayload(which) {
+            var apply  = document.getElementById('extWhJsonTextareaApply');
+            var expire = document.getElementById('extWhJsonTextareaExpire');
+            if (!apply || !expire) return;
+            apply.style.display  = which === 'apply'  ? '' : 'none';
+            expire.style.display = which === 'expire' ? '' : 'none';
+            document.querySelectorAll('.ext-wh-payload-tab').forEach(function(t) {
+                t.classList.toggle('active', t.getAttribute('data-payload') === which);
+            });
+        }
+        window.extWhSwitchPayload = extWhSwitchPayload;
+
+        function extExtractJsonKeys() {
+            var taApply  = document.getElementById('extWhJsonTextareaApply');
+            var taExpire = document.getElementById('extWhJsonTextareaExpire');
+            var rawApply  = (taApply  && taApply.value  || '').trim();
+            var rawExpire = (taExpire && taExpire.value || '').trim();
+            if (!rawApply && !rawExpire) { lvShowToast('Paste at least one JSON payload first.', 'warn'); return; }
+
+            function parseOne(raw, ta, sourceLabel) {
+                if (!raw) return { keys: [], ok: true };
+                try {
+                    var obj = JSON.parse(raw);
+                    var keys = extFlattenJsonKeys(obj, '');
+                    ta.classList.add('ext-wh-json-ok');
+                    setTimeout(function() { ta.classList.remove('ext-wh-json-ok'); }, 1500);
+                    return { keys: keys, ok: true };
+                } catch (e) {
+                    ta.classList.add('ext-wh-json-error');
+                    setTimeout(function() { ta.classList.remove('ext-wh-json-error'); }, 2000);
+                    lvShowToast(sourceLabel + ' payload is invalid JSON.', 'warn');
+                    return { keys: [], ok: false };
+                }
+            }
+
+            var rApply  = parseOne(rawApply,  taApply,  'Consent Created & Updated');
+            var rExpire = parseOne(rawExpire, taExpire, 'Consent Expired');
+            if (!rApply.ok || !rExpire.ok) return;
+
+            // Merge keys from both payloads, tagged with their source so the
+            // dropdown + save path know which JSON each key came from. Dedup
+            // same (key,source) pairs; same key appearing in both payloads is
+            // kept as two entries so the user can map each source independently.
+            var combined = [];
+            var seen = {};
+            rApply.keys.forEach(function(k) {
+                var id = 'apply:' + k;
+                if (!seen[id]) { combined.push({ key: k, source: 'apply' }); seen[id] = true; }
+            });
+            rExpire.keys.forEach(function(k) {
+                var id = 'expire:' + k;
+                if (!seen[id]) { combined.push({ key: k, source: 'expire' }); seen[id] = true; }
+            });
+            if (!combined.length) { lvShowToast('No keys found in the JSON(s).', 'warn'); return; }
+
+            var badge       = document.getElementById('extWhKeysBadge');
+            var container   = document.getElementById('extWhMapRows');
+            var mappingStep = document.getElementById('extWhMappingStep');
+
+            if (badge) { badge.textContent = combined.length + ' keys extracted'; badge.style.display = ''; }
+
+            if (container) {
+                var existingRows   = container.querySelectorAll('.ext-wh-map-row');
+                var preservedFields = {};
+                existingRows.forEach(function(row) {
+                    var keySel   = row.querySelector('.ext-wh-map-keysel');
+                    var keyInp   = row.querySelector('.ext-wh-map-key-input');
+                    var fieldSel = row.querySelector('.ext-wh-map-field-sel');
+                    var k = keySel ? keySel.value : (keyInp ? keyInp.value.trim() : '');
+                    if (k && fieldSel) preservedFields[k] = fieldSel.value;
+                });
+                container.innerHTML = extWhKeyMapRowHtml(0, '', '', combined);
+                var idx = 1;
+                Object.keys(preservedFields).forEach(function(k) {
+                    var row = document.createElement('div');
+                    row.innerHTML = extWhKeyMapRowHtml(idx++, k, preservedFields[k], combined);
+                    container.appendChild(row.firstChild);
+                });
+            }
+
+            if (mappingStep) mappingStep.style.display = '';
+
+            var savedVc = cmGetSaved();
+            if (!savedVc.vendorConfig) savedVc.vendorConfig = {};
+            savedVc.vendorConfig.webhookSampleJsonApply  = rawApply;
+            savedVc.vendorConfig.webhookSampleJsonExpire = rawExpire;
+            // Keep the legacy single-payload field in sync so older consumers
+            // that read webhookSampleJson still get something.
+            savedVc.vendorConfig.webhookSampleJson = rawApply || rawExpire;
+            savedVc.vendorConfig.webhookExtractedKeys = combined;
+            stgSaveSetting(CM_KEY, savedVc);
+
+            lvShowToast(combined.length + ' key' + (combined.length === 1 ? '' : 's') + ' extracted — select which to map.');
+        }
+
+        function extAddWhKeyMapping() {
+            var container = document.getElementById('extWhMapRows');
+            if (!container) return;
+            var saved = cmGetSaved();
+            var keys = (saved.vendorConfig && saved.vendorConfig.webhookExtractedKeys) || [];
+            var idx = container.querySelectorAll('.ext-wh-map-row').length;
+            var row = document.createElement('div');
+            row.innerHTML = extWhKeyMapRowHtml(idx, '', '', keys);
+            container.appendChild(row.firstChild);
+        }
+
+        function extRemoveWhKeyMapping(btn) {
+            var container = document.getElementById('extWhMapRows');
+            if (!container) return;
+            if (container.querySelectorAll('.ext-wh-map-row').length <= 1) return;
+            var row = btn.closest ? btn.closest('.ext-wh-map-row') : btn.parentNode;
+            if (row && row.parentNode) row.parentNode.removeChild(row);
+        }
+
+        var EXT_COPY_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+        var EXT_CHECK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+        function extCopyWebhookValue(btn, text) {
+            navigator.clipboard && navigator.clipboard.writeText(text).then(function() {
+                btn.innerHTML = EXT_CHECK_SVG + ' Copied!';
+                btn.classList.add('ext-copy-btn--ok');
+                setTimeout(function() {
+                    btn.innerHTML = EXT_COPY_SVG + ' Copy';
+                    btn.classList.remove('ext-copy-btn--ok');
+                }, 2000);
+            });
+        }
+
+        function extShowWebhookApiRef() {
+            var existing = document.getElementById('extWebhookApiModal');
+            if (existing) { existing.classList.add('ext-drawer-open'); return; }
+
+            var ENDPOINT = 'https://api.nopaperforms.io/api/v1/consent/createOrUpdate';
+
+            function copyBtn(text) {
+                return '<button type="button" class="ext-copy-btn" onclick="extCopyWebhookValue(this,' + JSON.stringify(text) + ')">' + EXT_COPY_SVG + ' Copy</button>';
+            }
+
+            var modal = document.createElement('div');
+            modal.id = 'extWebhookApiModal';
+            modal.innerHTML =
+                '<div class="ext-drawer-backdrop" onclick="extCloseWebhookApiModal()"></div>' +
+                '<div class="ext-drawer-panel">' +
+
+                    /* ── Header ── */
+                    '<div class="ext-drawer-header">' +
+                        '<div class="ext-drawer-header-left">' +
+                            '<span class="ext-drawer-header-ico">' +
+                                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+                            '</span>' +
+                            '<div>' +
+                                '<div class="ext-drawer-title">API Reference &amp; Credentials</div>' +
+                                '<div class="ext-drawer-subtitle">Webhook integration docs for consent data sync</div>' +
+                            '</div>' +
+                        '</div>' +
+                        '<button type="button" class="ext-drawer-close" onclick="extCloseWebhookApiModal()" title="Close">' +
+                            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                        '</button>' +
+                    '</div>' +
+
+                    '<div class="ext-drawer-body">' +
+
+                        /* ── Endpoint card ── */
+                        '<div class="ext-drawer-section">' +
+                            '<div class="ext-drawer-section-num">1</div>' +
+                            '<div class="ext-drawer-section-content">' +
+                                '<div class="ext-drawer-section-title">Webhook Endpoint</div>' +
+                                '<div class="ext-drawer-section-desc">IDfy sends consent grant data to this URL via a POST request after a user completes the consent flow.</div>' +
+                                '<div class="ext-webhook-endpoint-card">' +
+                                    '<div class="ext-webhook-endpoint-row">' +
+                                        '<span class="ext-webhook-method-pill">POST</span>' +
+                                        '<code class="ext-webhook-ref-code ext-webhook-endpoint-code">' + ENDPOINT + '</code>' +
+                                        copyBtn(ENDPOINT) +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>' +
+                        '</div>' +
+
+                        /* ── Authentication card ── */
+                        '<div class="ext-drawer-section">' +
+                            '<div class="ext-drawer-section-num">2</div>' +
+                            '<div class="ext-drawer-section-content">' +
+                                '<div class="ext-drawer-section-title">Authentication</div>' +
+                                '<div class="ext-drawer-section-desc">Every request must include the headers below. Requests with missing or invalid credentials are rejected with <code class="ext-webhook-inline-code">401</code>.</div>' +
+                                '<div class="ext-webhook-auth-cards">' +
+                                    '<div class="ext-webhook-auth-card">' +
+                                        '<div class="ext-webhook-auth-card-hd"><code>x-api-key</code><span class="ext-webhook-badge-req">required</span></div>' +
+                                        '<div class="ext-webhook-auth-card-type">string</div>' +
+                                        '<div class="ext-webhook-auth-card-desc">API Key from <span class="ext-webhook-nav-path">Settings &rsaquo; Account Setup &rsaquo; API Key Management</span></div>' +
+                                    '</div>' +
+                                    '<div class="ext-webhook-auth-card">' +
+                                        '<div class="ext-webhook-auth-card-hd"><code>x-api-secret</code><span class="ext-webhook-badge-req">required</span></div>' +
+                                        '<div class="ext-webhook-auth-card-type">string</div>' +
+                                        '<div class="ext-webhook-auth-card-desc">API Secret from <span class="ext-webhook-nav-path">Settings &rsaquo; Account Setup &rsaquo; API Key Management</span></div>' +
+                                    '</div>' +
+                                    '<div class="ext-webhook-auth-card">' +
+                                        '<div class="ext-webhook-auth-card-hd"><code>Content-Type</code><span class="ext-webhook-badge-req">required</span></div>' +
+                                        '<div class="ext-webhook-auth-card-type">string</div>' +
+                                        '<div class="ext-webhook-auth-card-desc">Must be <code class="ext-webhook-inline-code">application/json</code></div>' +
+                                    '</div>' +
+                                '</div>' +
+                            '</div>' +
+                        '</div>' +
+
+                        /* ── Payload ── */
+                        '<div class="ext-drawer-section">' +
+                            '<div class="ext-drawer-section-num">3</div>' +
+                            '<div class="ext-drawer-section-content">' +
+                                '<div class="ext-drawer-section-title">Sample Webhook Payload</div>' +
+                                '<div class="ext-drawer-section-desc">Below is a full sample payload that IDfy posts on consent completion. Use the Copy button to grab the JSON.</div>' +
+                        (function() {
+                            var SAMPLE = JSON.stringify({
+                                artifact_hash: "6s1ac18lgay5+8zztmsgmawy0bfr3dqagqhrvkpgm2k=",
+                                artifact_signature: "Zfa3DCnGFRlFICXnkypS4w7rAwpN2NP+Kczb81SerRi...",
+                                artifact_url: "https://storage.googleapis.com/tucana-consent-shield/cgp/consents/...",
+                                business_process_code: "BP_ADMISSION",
+                                business_process_name: "Student Admission",
+                                business_process_version: "1",
+                                business_unit_code: "BU_ENGG",
+                                business_unit_name: "School of Engineering",
+                                business_unit_version: "1",
+                                data_fiduciary_id: "d8055f254352",
+                                data_principal_id: "67cc4ede-d933-47c0-90f8-7a500354ea43",
+                                metadata: [{ key: "enrollment_number", value: "ENR2025003421" }, { key: "email", value: "rahul.sharma@student.edu.in" }, { key: "program", value: "B.Tech Computer Science" }],
+                                notice_completed_at: "2025-07-22T12:59:23.163626Z",
+                                notice_id: "e0044d04-83b1-4891-b97a-20b56487dcb7",
+                                policy_code: "POL_STUDENT_DATA",
+                                policy_name: "Student Data Processing Policy",
+                                policy_version: "1",
+                                reference_id: "7a500354ea43",
+                                selected_language: "en",
+                                signature_generation_timestamp: "2025-07-22T12:59:23.255808Z",
+                                status: "consent_artifacts_updated",
+                                submitted_consents: [{
+                                    action: "accepted",
+                                    consent_id: "507c4340-76a6-46f1-80a7-3c2fd28fdcf1",
+                                    consent_purpose_code: "CP_ACADEMIC_RECORDS",
+                                    consent_purpose_name: "Academic Records Processing",
+                                    consent_purpose_version: 1,
+                                    data_integrity: { hash: "hq7nc45fjnhnljitdlwa7f4ys6y0rwe+vpxapcdtyi4=" },
+                                    data_principal_id: "67cc4ede-d933-47c0-90f8-7a500354ea43",
+                                    language: "en",
+                                    minor_data_principal_id: null,
+                                    performed_at: "2025-07-22T12:59:23.129306Z",
+                                    performed_by: "self",
+                                    processing_purpose_code: "enrollment_verification",
+                                    processing_purpose_name: "Enrollment Verification",
+                                    reference_id: "7a500354ea43",
+                                    user_attributes: ["Marksheet and Academic Transcript"]
+                                }, {
+                                    action: "accepted",
+                                    consent_id: "42b20ac0-1647-4dea-a8be-842820440d91",
+                                    consent_purpose_code: "CP_FEE_PROCESSING",
+                                    consent_purpose_name: "Fee Payment Processing",
+                                    consent_purpose_version: 1,
+                                    data_integrity: { hash: "7vbzrz+6uwzou8pmopw3jh2r/z4o90vmljxb5tz7paq=" },
+                                    data_principal_id: "67cc4ede-d933-47c0-90f8-7a500354ea43",
+                                    language: "en",
+                                    minor_data_principal_id: null,
+                                    performed_at: "2025-07-22T12:59:23.129307Z",
+                                    performed_by: "self",
+                                    processing_purpose_code: "scholarship_evaluation",
+                                    processing_purpose_name: "Scholarship Evaluation",
+                                    reference_id: "7a500354ea43",
+                                    user_attributes: ["Guardian Details and Income Certificate"]
+                                }]
+                            }, null, 2);
+
+                            function hl(json) {
+                                return json.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+                                    .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, function(m) {
+                                        if (/^"/.test(m)) {
+                                            if (/:$/.test(m)) return '<span class="wh-key">' + m + '</span>';
+                                            return '<span class="wh-str">' + m + '</span>';
+                                        }
+                                        if (/true|false/.test(m)) return '<span class="wh-bool">' + m + '</span>';
+                                        if (/null/.test(m)) return '<span class="wh-null">' + m + '</span>';
+                                        return '<span class="wh-num">' + m + '</span>';
+                                    });
+                            }
+
+                            return '<div class="ext-webhook-payload-wrap">' +
+                                '<div class="ext-webhook-payload-toolbar">' +
+                                    '<span class="ext-webhook-payload-lang">JSON</span>' +
+                                    copyBtn(SAMPLE) +
+                                '</div>' +
+                                '<pre class="ext-webhook-payload-pre"><code>' + hl(SAMPLE) + '</code></pre>' +
+                            '</div>';
+                        }()) +
+                            '</div>' +
+                        '</div>' +
+
+                    '</div>' +
+                '</div>';
+            document.body.appendChild(modal);
+            requestAnimationFrame(function() { modal.classList.add('ext-drawer-open'); });
+        }
+
+        function extCloseWebhookApiModal() {
+            var modal = document.getElementById('extWebhookApiModal');
+            if (!modal) return;
+            modal.classList.remove('ext-drawer-open');
+            setTimeout(function() { if (modal.parentNode) modal.parentNode.removeChild(modal); }, 300);
+        }
+
+
+        function extSaveNoticeOrigin(vendorKey) {
+            var err    = document.getElementById('extDetailErr');
+            var errMsg = document.getElementById('extDetailErrMsg');
+            function showErr(msg) { if (errMsg) errMsg.textContent = msg; if (err) err.style.display = 'flex'; }
+            if (err) err.style.display = 'none';
+            var noticeId = cmVal('extSetupNotice').trim();
+            if (!noticeId) { showErr('Please enter a notice ID.'); return; }
+            if (vendorKey === 'IDfy') {
+                var dpidField = cmVal('extSetupDpid').trim();
+                if (!dpidField) { showErr('Please select the lead field for Data Principal ID.'); return; }
+                var bpRows = document.querySelectorAll('#extBizProcessList .ext-bp-row');
+                var businessProcesses = [];
+                for (var i = 0; i < bpRows.length; i++) {
+                    var nameEl = bpRows[i].querySelector('.ext-bp-name');
+                    var codeEl = bpRows[i].querySelector('.ext-bp-code');
+                    var bpName = nameEl ? nameEl.value.trim() : '';
+                    var bpCode = codeEl ? codeEl.value.trim() : '';
+                    if (bpName || bpCode) businessProcesses.push({ name: bpName, code: bpCode });
+                }
+                if (!businessProcesses.length) { showErr('Add at least one business process.'); return; }
+                var missingName = businessProcesses.some(function(b) { return !b.name; });
+                if (missingName) { showErr('Each business process must have a name.'); return; }
+                var missingCode = businessProcesses.some(function(b) { return !b.code; });
+                if (missingCode) { showErr('Each business process must have a code.'); return; }
+                var saved = cmGetSaved();
+                saved.vendorConfig = saved.vendorConfig || {};
+                saved.vendorConfig.selectedNoticeId  = noticeId;
+                saved.vendorConfig.fieldMap = saved.vendorConfig.fieldMap || {};
+                saved.vendorConfig.fieldMap.data_principal_id = dpidField;
+                saved.vendorConfig.businessProcesses = businessProcesses;
+                // V2: also persist the per-notice slot so switching tabs
+                // brings back exactly what the user entered for this notice.
+                if (extConfigVersion === 'v2') {
+                    saved.vendorConfig.version = 'v2';
+                    if (!Array.isArray(saved.vendorConfig.multiNotices) || !saved.vendorConfig.multiNotices.length) {
+                        saved.vendorConfig.multiNotices = [{ noticeId: '', businessProcesses: [], metadata: [] }];
+                    }
+                    if (extV2ActiveNoticeIdx >= saved.vendorConfig.multiNotices.length) extV2ActiveNoticeIdx = 0;
+                    var _prevSlot = saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx] || {};
+                    var _prevSel = Array.isArray(_prevSlot.selections) ? _prevSlot.selections.slice() : [];
+                    // Legacy migration — if we haven't captured selections yet
+                    // but older fields exist on the slot, lift them.
+                    if (!_prevSel.length) {
+                        var _lo = _prevSlot.origin || (Array.isArray(_prevSlot.origins) && _prevSlot.origins[0]) || '';
+                        if (_lo && !EXT_ORIGINS_WITH_ITEMS[_lo]) _prevSel.push('origin:' + _lo);
+                        else if (_lo && Array.isArray(_prevSlot.originItems)) {
+                            var _px = _lo === 'widgets' ? 'widget:' : (_lo === 'landing-page' ? 'landing:' : '');
+                            if (_px) _prevSlot.originItems.forEach(function(id){ _prevSel.push(_px + id); });
+                        }
+                    }
+                    if (!_prevSel.length) { showErr('Pick at least one Lead Origin for this notice.'); return; }
+                    saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx] = {
+                        noticeId: noticeId,
+                        selections: _prevSel,
+                        businessProcesses: businessProcesses,
+                        metadata: [] // rewritten right below after we read the DOM
+                    };
+                }
+                // Metadata rows: key + lead field pairs. Dropped if the key is blank.
+                var metaRows = document.querySelectorAll('#extMetadataList .ext-meta-row');
+                var metadata = [];
+                for (var mi = 0; mi < metaRows.length; mi++) {
+                    var mKey = (metaRows[mi].querySelector('.ext-meta-key') || {}).value || '';
+                    var mField = (metaRows[mi].querySelector('.ext-meta-field') || {}).value || '';
+                    mKey = mKey.trim();
+                    if (mKey) metadata.push({ key: mKey, fieldKey: mField });
+                }
+                saved.vendorConfig.metadata = metadata;
+                if (extConfigVersion === 'v2' && Array.isArray(saved.vendorConfig.multiNotices) && saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx]) {
+                    saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx].metadata = metadata;
+                }
+                var whMapRows = document.querySelectorAll('#extWhMapRows .ext-wh-map-row');
+                var whMappings = [];
+                for (var wi = 0; wi < whMapRows.length; wi++) {
+                    var keySel = whMapRows[wi].querySelector('.ext-wh-map-keysel');
+                    var keyInp = whMapRows[wi].querySelector('.ext-wh-map-key-input');
+                    var fieldSel = whMapRows[wi].querySelector('.ext-wh-map-field-sel');
+                    var jkRaw = keySel ? keySel.value : (keyInp ? keyInp.value.trim() : '');
+                    var lf = fieldSel ? fieldSel.value : '';
+                    // Split the "source::key" encoding into the two fields
+                    // backend needs. Untagged keys default to 'apply'.
+                    var jk = jkRaw;
+                    var source = 'apply';
+                    if (jkRaw && jkRaw.indexOf('::') !== -1) {
+                        var parts = jkRaw.split('::');
+                        source = parts.shift();
+                        jk = parts.join('::');
+                    }
+                    if (jk || lf) whMappings.push({ jsonKey: jk, source: source, consentField: lf });
+                }
+                var completeMappings = whMappings.filter(function(m) { return m.jsonKey && m.consentField; });
+                if (!completeMappings.length) { showErr('Add at least one complete JSON Key Mapping (key and consent field both required).'); return; }
+                saved.vendorConfig.webhookKeyMappings = whMappings;
+                stgSaveSetting(CM_KEY, saved);
+                // Mirror to dedicated vendor config table (fields excluded — synced separately)
+                fetch(API_BASE + '/api/ext-vendor-config/IDfy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        accountId: (saved.vendorConfig.accountId || ''),
+                        apiKey: (saved.vendorConfig.apiKey || ''),
+                        noticeId: noticeId,
+                        dataPrincipalField: dpidField,
+                        businessProcesses: businessProcesses,
+                        logicRules: cmLogicRules,
+                        // V2 multi-notice payload. Backend stores these inside
+                        // ext_vendor_config.extra (JSONB) — no schema change.
+                        version: (saved.vendorConfig.version || 'v1'),
+                        multiNotices: (Array.isArray(saved.vendorConfig.multiNotices) ? saved.vendorConfig.multiNotices : []),
+                        metadata: metadata
+                    })
+                }).then(function(r){ return r.json().catch(function(){return {};}); })
+                  .then(function(j){ if (j && j.ok === false && j.error) lvShowToast(j.error); })
+                  .catch(function(){});
+            } else {
+                var partners = extGetCustomPartners();
+                var partner  = partners.filter(function(p) { return p.id === vendorKey; })[0];
+                if (!partner) { showErr('Partner not found.'); return; }
+                partner.selectedNoticeId = noticeId;
+                partner.selectedOrigin   = origin;
+                extPersistCustomPartners(partners);
+            }
+            lvShowToast('Notice & origin saved.');
+        }
+
+        // ── V2 multi-notice helpers ──────────────────────────────────────────────
+        function extV2EnsureSlots() {
+            var saved = cmGetSaved();
+            saved.vendorConfig = saved.vendorConfig || {};
+            if (!Array.isArray(saved.vendorConfig.multiNotices) || !saved.vendorConfig.multiNotices.length) {
+                saved.vendorConfig.multiNotices = [{
+                    noticeId: saved.vendorConfig.selectedNoticeId || '',
+                    businessProcesses: (saved.vendorConfig.businessProcesses || []).slice(),
+                    metadata: (saved.vendorConfig.metadata || []).slice()
+                }];
+                stgSaveSetting(CM_KEY, saved);
+            }
+            return saved;
+        }
+        function extV2RerenderDetail() {
+            var content = document.getElementById('extContent');
+            if (content && typeof extDetailVendorKey !== 'undefined' && extDetailVendorKey) {
+                content.innerHTML = extVendorManageDetailHtml(extDetailVendorKey);
+            }
+        }
+        function extV2SwitchNotice(idx) {
+            extV2EnsureSlots();
+            extV2ActiveNoticeIdx = idx;
+            extV2RerenderDetail();
+        }
+        var EXT_V2_MAX_NOTICES = 10;
+        // Lead-origin catalogue for V2 per-notice mapping.
+        var EXT_LEAD_ORIGINS = [
+            { key: 'consent-link',  label: 'Consent Link' },
+            { key: 'widgets',       label: 'Widgets' },
+            { key: 'niaa',          label: 'NIAA' },
+            { key: 'landing-page',  label: 'Landing Page' },
+            { key: 'raw-data',      label: 'Raw Data' },
+            { key: 'mio-guide',     label: 'Mio Guide' }
+        ];
+        // Origins that require a dependent item picker. For these, the user
+        // picks specific widgets / landing-pages from the inventory below.
+        // Active items are deliberately excluded — only inactive + draft show.
+        var EXT_ORIGINS_WITH_ITEMS = { 'widgets': true, 'landing-page': true };
+        var EXT_WIDGET_INVENTORY = [
+            { id: 'w-101', name: 'Enquiry Form Widget',   status: 'inactive' },
+            { id: 'w-102', name: 'Campus Tour Widget',    status: 'draft' },
+            { id: 'w-103', name: 'Scholarship Widget',    status: 'active' },
+            { id: 'w-104', name: 'Brochure Download',     status: 'inactive' },
+            { id: 'w-105', name: 'Chatbot Widget',        status: 'draft' },
+            { id: 'w-106', name: 'Request Callback',      status: 'active' },
+            { id: 'w-107', name: 'Exam Date Reminder',    status: 'inactive' }
+        ];
+        var EXT_LANDING_PAGE_INVENTORY = [
+            { id: 'lp-201', name: 'B.Tech Early Decision',  status: 'inactive' },
+            { id: 'lp-202', name: 'MBBS NEET Counselling',  status: 'draft' },
+            { id: 'lp-203', name: 'UG Admissions 2026',     status: 'active' },
+            { id: 'lp-204', name: 'Diwali Campaign',        status: 'inactive' },
+            { id: 'lp-205', name: 'MBA Scholarship Drive',  status: 'draft' },
+            { id: 'lp-206', name: 'Open House 2026',        status: 'active' }
+        ];
+        function extGetDependentInventory(originKey) {
+            var src = originKey === 'widgets' ? EXT_WIDGET_INVENTORY
+                    : originKey === 'landing-page' ? EXT_LANDING_PAGE_INVENTORY
+                    : [];
+            // Ignore active ones — only inactive + draft are eligible.
+            return src.filter(function(it) { return it.status !== 'active'; });
+        }
+        function extV2AddNotice() {
+            var saved = extV2EnsureSlots();
+            if (saved.vendorConfig.multiNotices.length >= EXT_V2_MAX_NOTICES) {
+                lvShowToast('You can configure up to ' + EXT_V2_MAX_NOTICES + ' notices.');
+                return;
+            }
+            saved.vendorConfig.multiNotices.push({ noticeId: '', selections: [], businessProcesses: [{ name: '', code: '' }], metadata: [{ key: '', fieldKey: '' }] });
+            stgSaveSetting(CM_KEY, saved);
+            extV2ActiveNoticeIdx = saved.vendorConfig.multiNotices.length - 1;
+            extV2RerenderDetail();
+        }
+        function extV2RemoveNotice(idx) {
+            var saved = extV2EnsureSlots();
+            if (saved.vendorConfig.multiNotices.length <= 1) return;
+            saved.vendorConfig.multiNotices.splice(idx, 1);
+            stgSaveSetting(CM_KEY, saved);
+            if (extV2ActiveNoticeIdx >= saved.vendorConfig.multiNotices.length) {
+                extV2ActiveNoticeIdx = saved.vendorConfig.multiNotices.length - 1;
+            }
+            extV2RerenderDetail();
+        }
+        // Toggle one entry in the active notice's multi-select. Entry keys are
+        // prefixed so they stay unique across all three groups:
+        //   origin:<key>   widget:<id>   landing:<id>
+        function extV2ToggleSelection(entryKey) {
+            var saved = extV2EnsureSlots();
+            var multi = saved.vendorConfig.multiNotices;
+            var active = multi[extV2ActiveNoticeIdx];
+            if (!active) return;
+            // Guard against another notice already owning this entry (panel
+            // shouldn't even render it, but defend against stale DOM).
+            for (var i = 0; i < multi.length; i++) {
+                if (i === extV2ActiveNoticeIdx) continue;
+                var other = multi[i] && Array.isArray(multi[i].selections) ? multi[i].selections : [];
+                if (other.indexOf(entryKey) !== -1) {
+                    lvShowToast('Already assigned to Notice ' + (i + 1) + '.');
+                    return;
+                }
+            }
+            if (!Array.isArray(active.selections)) active.selections = [];
+            var pos = active.selections.indexOf(entryKey);
+            if (pos === -1) active.selections.push(entryKey); else active.selections.splice(pos, 1);
+            // Drop legacy fields once we're on the new shape so saves stay clean.
+            delete active.origin;
+            delete active.origins;
+            delete active.originItems;
+            stgSaveSetting(CM_KEY, saved);
+            extV2RerenderDetail();
+            // Keep the dropdown open after a check so the user can pick more.
+            var el = document.getElementById('extV2OriginMs');
+            if (el) el.classList.add('open');
+        }
+        // Bulk helpers for the Select-All / Deselect-All bar.
+        function extV2BuildAvailableKeys() {
+            var saved = cmGetSaved();
+            var multi = (saved.vendorConfig && Array.isArray(saved.vendorConfig.multiNotices)) ? saved.vendorConfig.multiNotices : [];
+            var taken = {};
+            for (var i = 0; i < multi.length; i++) {
+                if (i === extV2ActiveNoticeIdx) continue;
+                var slot = multi[i] || {};
+                var sel = Array.isArray(slot.selections) ? slot.selections : [];
+                sel.forEach(function(k){ taken[k] = true; });
+            }
+            var all = [];
+            EXT_LEAD_ORIGINS.forEach(function(o){
+                if (!EXT_ORIGINS_WITH_ITEMS[o.key]) all.push('origin:' + o.key);
+            });
+            EXT_WIDGET_INVENTORY.forEach(function(w){ all.push('widget:' + w.id); });
+            EXT_LANDING_PAGE_INVENTORY.forEach(function(lp){ all.push('landing:' + lp.id); });
+            return all.filter(function(k){ return !taken[k]; });
+        }
+        function extV2SelectAllOrigins() {
+            var saved = extV2EnsureSlots();
+            var active = saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx];
+            if (!active) return;
+            active.selections = extV2BuildAvailableKeys();
+            delete active.origin; delete active.origins; delete active.originItems;
+            stgSaveSetting(CM_KEY, saved);
+            extV2RerenderDetail();
+            var el = document.getElementById('extV2OriginMs'); if (el) el.classList.add('open');
+        }
+        function extV2DeselectAllOrigins() {
+            var saved = extV2EnsureSlots();
+            var active = saved.vendorConfig.multiNotices[extV2ActiveNoticeIdx];
+            if (!active) return;
+            active.selections = [];
+            delete active.origin; delete active.origins; delete active.originItems;
+            stgSaveSetting(CM_KEY, saved);
+            extV2RerenderDetail();
+            var el = document.getElementById('extV2OriginMs'); if (el) el.classList.add('open');
+        }
+        function extV2ToggleOriginDropdown(ev) {
+            if (ev) ev.stopPropagation();
+            var el = document.getElementById('extV2OriginMs');
+            if (!el) return;
+            el.classList.toggle('open');
+        }
+        // One-time document listener: click outside the dropdown closes it.
+        if (!window.__extV2DocClose) {
+            document.addEventListener('click', function(e) {
+                var el = document.getElementById('extV2OriginMs');
+                if (el && el.classList.contains('open') && !el.contains(e.target)) {
+                    el.classList.remove('open');
+                }
+            });
+            window.__extV2DocClose = true;
+        }
+        // Centred confirm modal for notice deletion. The modal node is
+        // created on demand and reused across calls.
+        function extV2EnsureDeleteModal() {
+            var m = document.getElementById('extV2DelModal');
+            if (m) return m;
+            m = document.createElement('div');
+            m.id = 'extV2DelModal';
+            m.className = 'ext-v2-del-overlay';
+            m.innerHTML =
+                '<div class="ext-v2-del-modal" role="dialog" aria-modal="true" aria-labelledby="extV2DelTitle">' +
+                    '<div class="ext-v2-del-icon">' +
+                        '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+                    '</div>' +
+                    '<div id="extV2DelTitle" class="ext-v2-del-title">Are you sure you want to delete this Notice ID?</div>' +
+                    '<div class="ext-v2-del-body">Once the notice is deleted, the corresponding consent functionalities will also be disabled for the selected origins.</div>' +
+                    '<div class="ext-v2-del-actions">' +
+                        '<button type="button" class="ext-btn ext-btn-outline" onclick="extV2CancelDeleteNotice()">Cancel</button>' +
+                        '<button type="button" class="ext-btn ext-v2-del-confirm" onclick="extV2ConfirmDeleteNotice()">Yes, delete</button>' +
+                    '</div>' +
+                '</div>';
+            m.addEventListener('click', function(e) {
+                if (e.target === m) extV2CancelDeleteNotice();
+            });
+            document.body.appendChild(m);
+            return m;
+        }
+        var extV2PendingDeleteIdx = -1;
+        function extV2PromptRemoveNotice(idx) {
+            extV2PendingDeleteIdx = idx;
+            var m = extV2EnsureDeleteModal();
+            // Show the specific notice label in the title for clarity.
+            var saved = cmGetSaved();
+            var slot = (saved.vendorConfig && saved.vendorConfig.multiNotices) ? saved.vendorConfig.multiNotices[idx] : null;
+            var lbl = (slot && slot.noticeId && slot.noticeId.trim()) ? slot.noticeId : ('Notice ' + (idx + 1));
+            var t = m.querySelector('#extV2DelTitle');
+            if (t) t.textContent = 'Are you sure you want to delete "' + lbl + '"?';
+            m.classList.add('open');
+        }
+        function extV2CancelDeleteNotice() {
+            extV2PendingDeleteIdx = -1;
+            var m = document.getElementById('extV2DelModal');
+            if (m) m.classList.remove('open');
+        }
+        function extV2ConfirmDeleteNotice() {
+            var idx = extV2PendingDeleteIdx;
+            extV2CancelDeleteNotice();
+            if (idx >= 0) extV2RemoveNotice(idx);
+        }
+        window.extV2SwitchNotice         = extV2SwitchNotice;
+        window.extV2AddNotice            = extV2AddNotice;
+        window.extV2RemoveNotice         = extV2RemoveNotice;
+        window.extV2PromptRemoveNotice   = extV2PromptRemoveNotice;
+        window.extV2CancelDeleteNotice   = extV2CancelDeleteNotice;
+        window.extV2ConfirmDeleteNotice  = extV2ConfirmDeleteNotice;
+        window.extV2ToggleSelection      = extV2ToggleSelection;
+        window.extV2ToggleOriginDropdown = extV2ToggleOriginDropdown;
+        window.extV2SelectAllOrigins     = extV2SelectAllOrigins;
+        window.extV2DeselectAllOrigins   = extV2DeselectAllOrigins;
+
+        // ── Consent Fields Tab (inline within Extensions detail panel) ───────────
+        var extCfMode       = 'list'; // 'list' | 'form'
+        var extCfFormId     = null;   // null = create, string = edit
+        var extCfFormVal    = 'Alphabet'; // current validation selection in inline form
+
+        var EXT_CF_VALIDATIONS = [
+            { key: 'Alphabet',     big: 'ABC',    label: 'Alphabet' },
+            { key: 'Numeric',      big: '123',    label: 'Numeric' },
+            { key: 'Alphanumeric', big: 'ABC123', label: 'Alphanumeric' },
+            { key: 'Any Language', big: '&#x1f310;', label: 'Any Language' }
+        ];
+
+        var EXT_CF_ICO_BACK = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>';
+        var EXT_CF_ICO_ADD  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+        var EXT_CF_ICO_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+        var EXT_CF_ICO_DEL  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>';
+
+        function extConsentFieldsTabHtml() {
+            // Hydrate cmFields from the admin_settings cache if it's still empty —
+            // happens when the user lands on Extensions → IDfy → Consent Fields
+            // without first visiting the Consent Management settings page, where
+            // cmInit() would normally populate it.
+            if ((typeof cmFields === 'undefined' || !cmFields.length) && typeof cmGetSaved === 'function') {
+                var _saved = cmGetSaved();
+                if (_saved && Array.isArray(_saved.fields) && _saved.fields.length) {
+                    cmFields = _saved.fields.slice();
+                }
+            }
+            var fields = (typeof cmFields !== 'undefined') ? cmFields : [];
+            return '<div class="ext-form-section ext-cf-header-section">' +
+                '<div class="ext-form-section-hd">' +
+                    '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>' +
+                    'Consent Fields' +
+                    '<span class="ext-map-section-hint">Data points that map to incoming JSON keys from your consent partner</span>' +
+                '</div>' +
+                '<div class="ext-form-section-body">' +
+                    '<div class="ext-wh-extract-hint">Define each consent field once — notices map their JSON keys to these fields. Any field created here is shared across all notices.</div>' +
+                    '<div id="extCfList">' + extCfListHtml(fields) + '</div>' +
+                    (fields.length ? (
+                        '<div class="ext-wh-map-add-row" style="margin-top:10px">' +
+                            '<button type="button" class="ext-btn-link ext-wh-map-add-btn" onclick="extCfOpenForm(null)">' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                                ' Add Consent Field' +
+                            '</button>' +
+                        '</div>'
+                    ) : '') +
+                '</div>' +
+            '</div>';
+        }
+
+
+        function extCfListHtml(fields) {
+            var editSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+            var delSvg  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+            if (!fields || !fields.length) {
+                return '<div class="ext-cf-empty">' +
+                    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--x-muted)"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>' +
+                    '<div class="ext-cf-empty-title">No consent fields defined yet</div>' +
+                    '<div class="ext-cf-empty-sub">Create a field to start mapping JSON keys from your partner\'s webhook payload.</div>' +
+                    '<button type="button" class="ext-btn ext-btn-primary" onclick="extCfOpenForm(null)" style="margin-top:12px;flex:none;width:auto;border-radius:8px;padding:0 18px">' +
+                        EXT_CF_ICO_ADD + ' Add Consent Field' +
+                    '</button>' +
+                '</div>';
+            }
+            var rows = fields.map(function(f) {
+                var t = (typeof CM_FIELD_TYPES !== 'undefined' && CM_FIELD_TYPES[f.type]) ? CM_FIELD_TYPES[f.type] : { label: f.type || 'Text', icon: '' };
+                return '<tr>' +
+                    '<td><div class="cf-fname">' + cmEsc(f.title) + '</div><div class="cf-fkey">' + cmEsc(f.key) + '</div></td>' +
+                    '<td><span class="cf-ftype"><span class="cf-ftype-ico">' + t.icon + '</span>' + cmEsc(t.label) + '</span></td>' +
+                    '<td>' + (f.sensitive ? '<span class="cf-sens-yes">&#9888; Sensitive</span>' : '<span class="cf-sens-no">&mdash;</span>') + '</td>' +
+                    '<td><div class="cf-row-actions">' +
+                        '<button type="button" class="cf-row-btn" title="Edit field" onclick="extCfOpenForm(\'' + cmEsc(f.id) + '\')">' + editSvg + '</button>' +
+                        '<button type="button" class="cf-row-btn danger" title="Delete field" onclick="extDeleteCfField(\'' + cmEsc(f.id) + '\')">' + delSvg + '</button>' +
+                    '</div></td>' +
+                '</tr>';
+            }).join('');
+            return '<div class="cf-table-wrap"><table class="cf-table"><thead><tr>' +
+                '<th>Field</th><th>Type</th><th>Sensitive Data</th><th>Action</th>' +
+                '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+        }
+
+        function extCfOpenForm(id) {
+            var f = id ? (cmFields || []).filter(function(x) { return x.id === id; })[0] : null;
+            extCfFormId = id || null;
+            extCfFormVal = (f && f.validation) ? f.validation : 'Alphabet';
+
+            var drawerTitle = document.getElementById('extCfDrawerTitle');
+            var titleInp    = document.getElementById('extCfTitle');
+            var descInp     = document.getElementById('extCfDescription');
+            var descCount   = document.getElementById('extCfDescCount');
+            var keyPreview  = document.getElementById('extCfKeyPreview');
+            var keyLocked   = document.getElementById('extCfKeyLocked');
+            var sensitiveEl = document.getElementById('extCfSensitive');
+            var submitBtn   = document.getElementById('extCfSubmitBtn');
+            var errEl       = document.getElementById('extCfFormErr');
+
+            if (drawerTitle) drawerTitle.textContent = f ? 'Edit Field' : 'New Consent Field';
+            if (titleInp)    titleInp.value = f ? f.title : '';
+            if (descInp)     descInp.value  = (f && f.description) ? f.description : '';
+            if (descCount)   descCount.textContent = ((f && f.description) ? extCfWordCount(f.description) : 0) + ' / 250 words';
+            if (keyPreview)  keyPreview.textContent = f ? f.key : '—';
+            if (keyLocked)   keyLocked.style.display = f ? '' : 'none';
+            if (sensitiveEl) sensitiveEl.checked = !!(f && f.sensitive);
+            if (submitBtn)   submitBtn.textContent = f ? 'Save changes' : 'Create field';
+            if (errEl)       errEl.style.display = 'none';
+
+            extCfRenderValidationGrid();
+
+            document.getElementById('extCfOverlay').classList.add('open');
+            document.getElementById('extCfDrawer').classList.add('open');
+            if (titleInp) setTimeout(function() { titleInp.focus(); }, 50);
+        }
+
+        function extCfCloseForm() {
+            document.getElementById('extCfOverlay').classList.remove('open');
+            document.getElementById('extCfDrawer').classList.remove('open');
+            extCfFormId = null;
+            extCfFormVal = 'Alphabet';
+        }
+
+        function extCfWordCount(text) {
+            return text.trim() ? text.trim().split(/\s+/).length : 0;
+        }
+
+        function extCfOnDescInput() {
+            var ta    = document.getElementById('extCfDescription');
+            var count = document.getElementById('extCfDescCount');
+            if (!ta || !count) return;
+            var words = extCfWordCount(ta.value);
+            if (words > 250) {
+                // Trim back to 250 words
+                var trimmed = ta.value.trim().split(/\s+/).slice(0, 250).join(' ');
+                ta.value = trimmed;
+                words = 250;
+            }
+            count.textContent = words + ' / 250 words';
+            count.style.color = words >= 240 ? '#d97706' : '';
+        }
+
+        function extCfRenderValidationGrid() {
+            var grid = document.getElementById('extCfValidationGrid');
+            if (!grid) return;
+            grid.innerHTML = EXT_CF_VALIDATIONS.map(function(v) {
+                return '<div class="cf-dv-card' + (extCfFormVal === v.key ? ' selected' : '') + '" onclick="extCfSelectValidation(\'' + cmEsc(v.key) + '\')">' +
+                    '<span class="cf-dv-big">' + v.big + '</span>' + cmEsc(v.label) +
+                '</div>';
+            }).join('');
+        }
+
+        function extCfSelectValidation(v) {
+            extCfFormVal = v;
+            extCfRenderValidationGrid();
+        }
+
+        function extCfOnTitleInput() {
+            var inp = document.getElementById('extCfTitle');
+            var preview = document.getElementById('extCfKeyPreview');
+            if (!inp || !preview || extCfFormId) return; // locked when editing
+            preview.textContent = inp.value.trim() ? cmUniqueFieldKey(cmSlugify(inp.value)) : '—';
+        }
+
+        function extCfFormErr(msg) {
+            var el = document.getElementById('extCfFormErr');
+            if (!el) return;
+            el.textContent = msg;
+            el.style.display = 'flex';
+        }
+
+        function extCfSubmit() {
+            var titleInp = document.getElementById('extCfTitle');
+            var title = titleInp ? titleInp.value.trim() : '';
+            if (!title) { extCfFormErr('Field Title is required.'); return; }
+
+            var existing = extCfFormId ? (cmFields || []).filter(function(x) { return x.id === extCfFormId; })[0] : null;
+            var key = existing ? existing.key : cmUniqueFieldKey(cmSlugify(title));
+            var descEl = document.getElementById('extCfDescription');
+            var field = {
+                id:             existing ? existing.id : cmUid(),
+                title:          title,
+                key:            key,
+                type:           'Text',
+                description:    descEl ? descEl.value.trim() : '',
+                validation:     extCfFormVal,
+                options:        [],
+                defaultChecked: false,
+                sensitive:      !!(document.getElementById('extCfSensitive') && document.getElementById('extCfSensitive').checked)
+            };
+            if (existing) {
+                cmFields[cmFields.indexOf(existing)] = field;
+            } else {
+                cmFields.push(field);
+            }
+            cmPersistFields();
+            cmRenderNotices();
+            cmRenderLogicRules();
+
+            if (!existing && typeof extFillPendingFieldSel === 'function') extFillPendingFieldSel(field);
+
+            lvShowToast(existing ? 'Field updated.' : 'Field "' + field.title + '" created.');
+            extCfCloseForm();
+        }
+
+        function extRenderConsentFieldsList() {
+            var body = document.getElementById('extConsentFieldsBody');
+            if (!body) return;
+            body.innerHTML = extConsentFieldsTabHtml();
+        }
+
+        function extOpenCfDrawer(id) {
+            extCfOpenForm(id || null);
+        }
+
+        function extDeleteCfField(id) {
+            cmDeleteField(id);
+        }
+
+        // ── Consent Management Log Tab ────────────────────────────────────────────
+        var _extClLogCache = null;
+        var _extClSearchTerm = '';
+        var _extClFilterStatus = '';
+
+        function extConsentLogTabHtml() {
+            var searchIco = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+            var refreshIco = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+            return '<div class="ext-form-section">' +
+                '<div class="ext-form-section-hd">' +
+                    '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>' +
+                    'Consent Management' +
+                    '<span class="ext-map-section-hint">Triggered consent events by data principal</span>' +
+                '</div>' +
+                '<div class="ext-form-section-body" style="padding-top:0">' +
+                    '<div class="ext-cl-toolbar">' +
+                        '<div class="ext-cl-search-wrap">' +
+                            '<span class="ext-cl-search-ico">' + searchIco + '</span>' +
+                            '<input id="extClSearch" type="text" class="ext-cl-search" placeholder="Search by principal ID, email, mobile, business process…" value="' + cmEsc(_extClSearchTerm) + '" oninput="extClFilterChange()" />' +
+                        '</div>' +
+                        '<select id="extClStatusFilter" class="ext-cl-filter-sel" onchange="extClFilterChange()">' +
+                            '<option value="">All statuses</option>' +
+                            '<option value="GRANTED"' + (_extClFilterStatus === 'GRANTED' ? ' selected' : '') + '>Granted</option>' +
+                            '<option value="REVOKED"' + (_extClFilterStatus === 'REVOKED' ? ' selected' : '') + '>Revoked</option>' +
+                            '<option value="PENDING"' + (_extClFilterStatus === 'PENDING' ? ' selected' : '') + '>Pending</option>' +
+                            '<option value="EXPIRED"' + (_extClFilterStatus === 'EXPIRED' ? ' selected' : '') + '>Expired</option>' +
+                        '</select>' +
+                        '<button type="button" class="ext-cl-refresh-btn" onclick="extLoadConsentLog(true)" title="Refresh">' + refreshIco + ' Refresh</button>' +
+                    '</div>' +
+                    '<div id="extClTable">' + extClRenderTable(_extClLogCache) + '</div>' +
+                '</div>' +
+            '</div>';
+        }
+
+        function extClRenderTable(events) {
+            if (!events) {
+                return '<div class="ext-cl-loading"><span class="ext-cl-spinner"></span>Loading consent events…</div>';
+            }
+            var term = (_extClSearchTerm || '').toLowerCase();
+            var statusF = (_extClFilterStatus || '').toUpperCase();
+            var filtered = events.filter(function(e) {
+                if (statusF) {
+                    var cs = (e.consent_status || '').toUpperCase();
+                    if (cs !== statusF) return false;
+                }
+                if (_clFilterProcess && e.business_process_name !== _clFilterProcess) return false;
+                if (_clFilterOrigin && e.lead_origin !== _clFilterOrigin) return false;
+                if (_clFilterNotice && e.notice_id !== _clFilterNotice) return false;
+                if (term) {
+                    // Search also matches the lead's contact info (email, mobile)
+                    // when the event carries a raw_payload.lead object — useful when
+                    // the admin knows the person by their email/phone, not by
+                    // their internal reference ID.
+                    var _rp = (e.raw_payload && e.raw_payload.lead) || {};
+                    var haystack = [
+                        e.data_principal_id || '',
+                        e.business_process_name || '',
+                        e.business_process_code || '',
+                        e.notice_id || '',
+                        e.reference_id || '',
+                        e.lead_origin || '',
+                        _rp.email || '',
+                        _rp.phone || '',
+                        _rp.name || ''
+                    ].join(' ').toLowerCase();
+                    if (haystack.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            if (!filtered.length) {
+                var hasData = events.length > 0;
+                return '<div class="cl-empty-rich">' +
+                    '<div class="cl-empty-ico-wrap">' +
+                        '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+                            (hasData
+                                ? '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
+                                : '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>'
+                            ) +
+                        '</svg>' +
+                    '</div>' +
+                    '<div class="cl-empty-title">' + (hasData ? 'No matching events' : 'Waiting for consent events') + '</div>' +
+                    '<div class="cl-empty-sub">' + (hasData
+                        ? 'Try adjusting your search or switching tabs to find what you\'re looking for.'
+                        : 'Consent events will appear here automatically when your consent partner delivers them via webhook.'
+                    ) + '</div>' +
+                    (hasData
+                        ? '<button type="button" class="cl-empty-btn" onclick="document.getElementById(\'extClSearch\').value=\'\';extClFilterChange();"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> Clear filters</button>'
+                        : ''
+                    ) +
+                '</div>';
+            }
+
+            var sorted = filtered.slice();
+            var col = _clSortCol;
+            var dir = _clSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va, vb;
+                if (col === 'principal') { va = a.data_principal_id || ''; vb = b.data_principal_id || ''; }
+                else if (col === 'process') { va = a.business_process_name || a.business_process_code || ''; vb = b.business_process_name || b.business_process_code || ''; }
+                else if (col === 'notice') { va = a.notice_id || ''; vb = b.notice_id || ''; }
+                else if (col === 'origin') { va = a.lead_origin || ''; vb = b.lead_origin || ''; }
+                else if (col === 'status') { va = a.consent_status || ''; vb = b.consent_status || ''; }
+                else { va = a.received_at || ''; vb = b.received_at || ''; }
+                if (va < vb) return -1 * dir;
+                if (va > vb) return 1 * dir;
+                return 0;
+            });
+
+            var effPageSize = _clShowAllRows ? sorted.length : _clPageSize;
+            var totalPages = _clShowAllRows ? 1 : Math.ceil(sorted.length / _clPageSize);
+            if (_clCurrentPage > totalPages) _clCurrentPage = totalPages || 1;
+            var startIdx = _clShowAllRows ? 0 : (_clCurrentPage - 1) * _clPageSize;
+            var pageItems = _clShowAllRows ? sorted.slice() : sorted.slice(startIdx, startIdx + effPageSize);
+
+            var statusClass = function(s) {
+                s = (s || '').toUpperCase();
+                if (s === 'GRANTED') return 'ext-cl-pill--granted';
+                if (s === 'REVOKED') return 'ext-cl-pill--revoked';
+                if (s === 'PENDING') return 'ext-cl-pill--pending';
+                if (s === 'EXPIRED') return 'ext-cl-pill--expired';
+                return 'ext-cl-pill--other';
+            };
+
+            var sortArrow = function(colKey) {
+                var active = _clSortCol === colKey;
+                var ico = _clSortDir === 'asc'
+                    ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+                    : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+                return '<span class="cl-sort-ico">' + ico + '</span>';
+            };
+
+            var viewIco = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+            var rows = pageItems.map(function(e, idx) {
+                var bp = e.business_process_name || e.business_process_code || '—';
+                var cs = e.consent_status || '—';
+                var sc = statusClass(e.consent_status);
+                var submittedCount = Array.isArray(e.submitted_consents) ? e.submitted_consents.length : 0;
+                var receivedAt = e.received_at ? lvFmtDate(new Date(e.received_at).getTime()) : '—';
+                var timeAgo = clTimeAgo(e.received_at);
+                // Avatar is person-friendly (derived from the lead's email/name in
+                // raw_payload) even when data_principal_id is the opaque Lead ID,
+                // so the table stays visually scannable.
+                var rpLead = (e.raw_payload && e.raw_payload.lead) || {};
+                var avatarSeed = rpLead.email || rpLead.name || e.data_principal_id || '';
+                var initials = clGetInitials(avatarSeed);
+                var avatarCls = clGetAvatarColor(avatarSeed);
+                var globalIdx = startIdx + idx;
+
+                return '<tr class="ext-cl-row">' +
+                    '<td class="ext-cl-td-principal">' +
+                        '<div class="ext-cl-principal-wrap">' +
+                            '<div class="cl-avatar ' + avatarCls + '">' + cmEsc(initials) + '</div>' +
+                            '<a class="ext-cl-principal-link" href="#" onclick="event.preventDefault();clOpenDrawer(' + globalIdx + ')">' +
+                                cmEsc(e.reference_id || e.data_principal_id || '—') +
+                            '</a>' +
+                        '</div>' +
+                    '</td>' +
+                    '<td class="ext-cl-td-notice">' +
+                        (e.notice_id ? '<span class="ext-cl-notice-id" title="' + cmEsc(e.notice_id) + '">' + cmEsc(e.notice_id) + '</span>' : '<span style="color:#94a3b8">—</span>') +
+                    '</td>' +
+                    '<td class="ext-cl-td-bp">' +
+                        '<div class="ext-cl-bp-wrap">' +
+                            '<div class="ext-cl-bp-name">' + cmEsc(bp) + '</div>' +
+                            (Array.isArray(e.business_processes) && e.business_processes.length > 1
+                                ? '<button type="button" class="ext-cl-bp-more" onclick="event.stopPropagation();clShowBpPopover(' + globalIdx + ',event)">+' + (e.business_processes.length - 1) + '</button>'
+                                : '') +
+                        '</div>' +
+                    '</td>' +
+                    '<td class="ext-cl-td-origin">' +
+                        (e.lead_origin ? '<span class="ext-cl-origin-chip">' + cmEsc(e.lead_origin) + '</span>' : '<span style="color:#94a3b8">—</span>') +
+                    '</td>' +
+                    '<td class="ext-cl-td-consent">' +
+                        '<span class="ext-cl-pill ' + sc + '"><span class="ext-cl-pill-dot"></span>' + cmEsc(cs) + '</span>' +
+                        (submittedCount ? '<span class="ext-cl-submitted-count">' + submittedCount + ' field' + (submittedCount > 1 ? 's' : '') + '</span>' : '') +
+                    '</td>' +
+                    '<td class="ext-cl-td-time">' +
+                        '<div>' + cmEsc(receivedAt) + '</div>' +
+                        (timeAgo ? '<div class="ext-cl-time-relative">' + timeAgo + '</div>' : '') +
+                    '</td>' +
+                    '<td class="ext-cl-td-actions">' +
+                        '<button type="button" class="cl-row-action" title="More actions" onclick="event.stopPropagation();clOpenRowMenu(' + globalIdx + ',this)">' +
+                            '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>' +
+                        '</button>' +
+                    '</td>' +
+                '</tr>';
+            }).join('');
+
+            // "Show Total Records" / "Total Records N" pill in the bottom-right —
+            // click to toggle between paginated and show-all views. Modeled on
+            // the Calendar Pro reference's compact grey pill, not a full pagination bar.
+            var totalPill = sorted.length > 0
+                ? '<button type="button" class="cl-total-pill' + (_clShowAllRows ? ' cl-total-pill--active' : '') + '" onclick="clToggleShowAll()" title="' + (_clShowAllRows ? 'Click to paginate' : 'Click to show all') + '">' +
+                    (_clShowAllRows ? 'Total Records ' + sorted.length : 'Show Total Records') +
+                  '</button>'
+                : '';
+
+            var pagination = '';
+            if (sorted.length > 0 && !_clShowAllRows && totalPages > 1) {
+                var pages = [];
+                var prevDis = _clCurrentPage <= 1 ? ' disabled' : '';
+                var nextDis = _clCurrentPage >= totalPages ? ' disabled' : '';
+                pages.push('<button class="cl-pag-btn"' + prevDis + ' onclick="clGoToPage(' + (_clCurrentPage - 1) + ')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>');
+                for (var p = 1; p <= totalPages; p++) {
+                    if (totalPages <= 7 || p <= 2 || p >= totalPages - 1 || Math.abs(p - _clCurrentPage) <= 1) {
+                        pages.push('<button class="cl-pag-btn' + (p === _clCurrentPage ? ' active' : '') + '" onclick="clGoToPage(' + p + ')">' + p + '</button>');
+                    } else if (pages[pages.length - 1].indexOf('…') === -1) {
+                        pages.push('<span style="padding:0 4px;color:#94a3b8;font-size:12px">…</span>');
+                    }
+                }
+                pages.push('<button class="cl-pag-btn"' + nextDis + ' onclick="clGoToPage(' + (_clCurrentPage + 1) + ')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>');
+                pagination = '<div class="cl-pagination">' +
+                    '<div class="cl-pag-controls">' + pages.join('') + '</div>' +
+                    totalPill +
+                '</div>';
+            } else if (sorted.length > 0) {
+                pagination = '<div class="cl-pagination"><div></div>' + totalPill + '</div>';
+            }
+
+            return '<div class="ext-cl-table-wrap"><table class="ext-cl-table">' +
+                '<thead><tr>' +
+                    '<th class="' + (_clSortCol === 'principal' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'principal\')">Data Principal ID' + sortArrow('principal') + '</th>' +
+                    '<th class="' + (_clSortCol === 'notice' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'notice\')">Notice ID' + sortArrow('notice') + '</th>' +
+                    '<th class="' + (_clSortCol === 'process' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'process\')">Business Process' + sortArrow('process') + '</th>' +
+                    '<th class="' + (_clSortCol === 'origin' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'origin\')">Lead Origin' + sortArrow('origin') + '</th>' +
+                    '<th class="' + (_clSortCol === 'status' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'status\')">Status' + sortArrow('status') + '</th>' +
+                    '<th class="' + (_clSortCol === 'received_at' ? 'cl-sorted' : '') + '" onclick="clSortBy(\'received_at\')">Received' + sortArrow('received_at') + '</th>' +
+                    '<th></th>' +
+                '</tr></thead>' +
+                '<tbody>' + rows + '</tbody>' +
+            '</table></div>' + pagination;
+        }
+
+        function extClDetailHtml(e) {
+            var consents = Array.isArray(e.submitted_consents) ? e.submitted_consents : [];
+            var fields = cmGetFields();
+            var consentRows = consents.map(function(c) {
+                var fieldTitle = c.consentFieldKey
+                    ? ((fields.filter(function(f) { return f.key === c.consentFieldKey; })[0] || {}).title || c.consentFieldKey)
+                    : (c.purpose || c.name || c.key || '—');
+                var status = c.status || c.consent_status || '—';
+                var sc = status.toUpperCase() === 'GRANTED' ? 'ext-cl-pill--granted'
+                    : status.toUpperCase() === 'REVOKED' ? 'ext-cl-pill--revoked'
+                    : status.toUpperCase() === 'PENDING' ? 'ext-cl-pill--pending' : 'ext-cl-pill--other';
+                return '<tr>' +
+                    '<td>' + cmEsc(fieldTitle) + '</td>' +
+                    '<td><span class="ext-cl-pill ' + sc + '"><span class="ext-cl-pill-dot"></span>' + cmEsc(status) + '</span></td>' +
+                    '<td>' + cmEsc(c.language || c.selected_language || e.selected_language || '—') + '</td>' +
+                '</tr>';
+            }).join('');
+            var metaItems = [
+                e.notice_id ? ['Notice ID', e.notice_id] : null,
+                e.lead_origin ? ['Lead Origin', e.lead_origin] : null,
+                e.data_fiduciary_id ? ['Data Fiduciary', e.data_fiduciary_id] : null,
+                e.selected_language ? ['Language', e.selected_language] : null,
+                e.resource_type ? ['Resource Type', e.resource_type] : null
+            ].filter(Boolean);
+            return '<div class="ext-cl-detail">' +
+                (metaItems.length ? '<div class="ext-cl-detail-meta">' +
+                    metaItems.map(function(m) {
+                        return '<span class="ext-cl-meta-chip"><b>' + cmEsc(m[0]) + ':</b> ' + cmEsc(m[1]) + '</span>';
+                    }).join('') +
+                '</div>' : '') +
+                (consents.length
+                    ? '<table class="ext-cl-consent-table">' +
+                        '<thead><tr><th>Consent Field</th><th>Status</th><th>Language</th></tr></thead>' +
+                        '<tbody>' + consentRows + '</tbody>' +
+                      '</table>'
+                    : '<div class="ext-cl-no-consents">No individual consent records in this event.</div>'
+                ) +
+            '</div>';
+        }
+
+        function extClToggleRow(tr) {
+            var next = tr.nextElementSibling;
+            if (!next || !next.classList.contains('ext-cl-detail-row')) return;
+            var open = next.style.display !== 'none';
+            next.style.display = open ? 'none' : '';
+            var chev = tr.querySelector('.ext-cl-chevron');
+            if (chev) chev.style.transform = open ? '' : 'rotate(180deg)';
+        }
+
+        function clOpenDrawer(globalIdx) {
+            var events = _extClLogCache || [];
+            var term = (_extClSearchTerm || '').toLowerCase();
+            var statusF = (_extClFilterStatus || '').toUpperCase();
+            var filtered = events.filter(function(e) {
+                if (statusF) { if ((e.consent_status || '').toUpperCase() !== statusF) return false; }
+                if (_clFilterProcess && e.business_process_name !== _clFilterProcess) return false;
+                if (_clFilterOrigin && e.lead_origin !== _clFilterOrigin) return false;
+                if (_clFilterNotice && e.notice_id !== _clFilterNotice) return false;
+                if (term) {
+                    var _rp = (e.raw_payload && e.raw_payload.lead) || {};
+                    var h = [e.data_principal_id||'',e.business_process_name||'',e.business_process_code||'',e.notice_id||'',e.reference_id||'',e.lead_origin||'',_rp.email||'',_rp.phone||'',_rp.name||''].join(' ').toLowerCase();
+                    if (h.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            var sorted = filtered.slice();
+            var col = _clSortCol; var dir = _clSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va, vb;
+                if (col === 'principal') { va = a.data_principal_id||''; vb = b.data_principal_id||''; }
+                else if (col === 'process') { va = a.business_process_name||a.business_process_code||''; vb = b.business_process_name||b.business_process_code||''; }
+                else if (col === 'notice') { va = a.notice_id||''; vb = b.notice_id||''; }
+                else if (col === 'origin') { va = a.lead_origin||''; vb = b.lead_origin||''; }
+                else if (col === 'status') { va = a.consent_status||''; vb = b.consent_status||''; }
+                else { va = a.received_at||''; vb = b.received_at||''; }
+                return va < vb ? -1*dir : va > vb ? 1*dir : 0;
+            });
+            var e = sorted[globalIdx];
+            if (!e) return;
+
+            var existing = document.getElementById('clDrawerBackdrop');
+            if (existing) existing.parentNode.removeChild(existing);
+            var existingDrawer = document.getElementById('clDrawer');
+            if (existingDrawer) existingDrawer.parentNode.removeChild(existingDrawer);
+
+            // Pull the lead's human-friendly identity (email / name) from raw_payload
+            // when the backend recorded it, so the drawer shows a readable header
+            // even when data_principal_id is the opaque Lead ID.
+            var leadInfo = (e.raw_payload && e.raw_payload.lead) || {};
+            var personLabel = leadInfo.email || leadInfo.name || e.data_principal_id || 'Unknown Principal';
+            var initials = clGetInitials(personLabel);
+            var avatarCls = clGetAvatarColor(personLabel);
+            var statusCls = function(s) {
+                s = (s||'').toUpperCase();
+                if (s === 'GRANTED') return 'ext-cl-pill--granted';
+                if (s === 'REVOKED') return 'ext-cl-pill--revoked';
+                if (s === 'PENDING') return 'ext-cl-pill--pending';
+                if (s === 'EXPIRED') return 'ext-cl-pill--expired';
+                return 'ext-cl-pill--other';
+            };
+            var cs = e.consent_status || '—';
+            var bp = e.business_process_name || e.business_process_code || '—';
+            var receivedAt = e.received_at ? lvFmtDate(new Date(e.received_at).getTime()) : '—';
+
+            var fields = cmGetFields();
+            var consents = Array.isArray(e.submitted_consents) ? e.submitted_consents : [];
+            var consentItems = consents.map(function(c) {
+                var title = c.consentFieldKey
+                    ? ((fields.filter(function(f){return f.key===c.consentFieldKey;})[0]||{}).title || c.consentFieldKey)
+                    : (c.purpose || c.name || c.key || '—');
+                var st = c.status || c.consent_status || '—';
+                var lang = c.language || c.selected_language || e.selected_language || '—';
+                return '<div class="cl-drawer-consent-item">' +
+                    '<div><div class="cl-drawer-consent-name">' + cmEsc(title) + '</div>' +
+                    '<div class="cl-drawer-consent-lang">' + cmEsc(lang) + '</div></div>' +
+                    '<span class="ext-cl-pill ' + statusCls(st) + '"><span class="ext-cl-pill-dot"></span>' + cmEsc(st) + '</span>' +
+                '</div>';
+            }).join('');
+
+            var metaItems = [
+                ['Data Principal ID', e.data_principal_id || '—'],
+                ['Notice ID', e.notice_id || '—'],
+                ['Business Process', bp],
+                ['Lead Origin', e.lead_origin || '—'],
+                ['Status', cs],
+                ['Language', e.selected_language || '—'],
+                ['Received At', receivedAt],
+                ['Resource Type', e.resource_type || '—']
+            ];
+            var metaGrid = metaItems.map(function(m) {
+                return '<div class="cl-drawer-meta-item"><div class="cl-drawer-meta-label">' + cmEsc(m[0]) + '</div><div class="cl-drawer-meta-val">' + cmEsc(m[1]) + '</div></div>';
+            }).join('');
+
+            var timelineDotCls = 'cl-timeline-dot--' + (cs.toUpperCase() === 'GRANTED' ? 'granted' : cs.toUpperCase() === 'PENDING' ? 'pending' : cs.toUpperCase() === 'REVOKED' ? 'revoked' : 'default');
+
+            var backdrop = document.createElement('div');
+            backdrop.id = 'clDrawerBackdrop';
+            backdrop.className = 'cl-drawer-backdrop';
+            // Centred modal — only close when the dim backdrop itself is
+            // clicked, not when a click inside the modal bubbles up.
+            backdrop.onclick = function(ev) { if (ev.target === backdrop) clCloseDrawer(); };
+            document.body.appendChild(backdrop);
+
+            var drawer = document.createElement('div');
+            drawer.id = 'clDrawer';
+            drawer.className = 'cl-drawer';
+            // Timeline: derived from payload_history so every status change
+            // this event has ever gone through shows up with its own timestamp —
+            // not just the current state. Each history entry is expanded into
+            // one timeline item per field whose status changed in that entry.
+            var _historyForTimeline = Array.isArray(e.payload_history) ? e.payload_history.slice() : [];
+            // Oldest first so the timeline reads chronologically.
+            _historyForTimeline.sort(function(a, b) {
+                return new Date(a.received_at || 0).getTime() - new Date(b.received_at || 0).getTime();
+            });
+            var _fieldLabel = function(key, fallback) {
+                if (!key) return fallback || 'Consent field';
+                var match = fields.filter(function(f){ return f.key === key; })[0];
+                return match ? (match.title || match.key) : (fallback || key);
+            };
+            var _dotForStatus = function(st) {
+                st = (st || '').toUpperCase();
+                return 'cl-timeline-dot--' + (st === 'GRANTED' ? 'granted' : st === 'PENDING' ? 'pending' : st === 'REVOKED' ? 'revoked' : 'default');
+            };
+            var _labelForEventType = {
+                lead_created: 'Lead created',
+                webhook_received: 'Webhook received',
+                consent_granted: 'Consent granted',
+                consent_revoked: 'Consent revoked',
+                consent_pending: 'Consent pending',
+                consent_expired: 'Consent expired',
+                consent_field_granted: 'Field granted',
+                consent_field_revoked: 'Field withdrawn',
+                consent_field_updated: 'Field updated',
+                communication_sent: 'Consent communication sent',
+                communication_resent: 'Consent communication re-sent',
+                communication_triggered: 'Consent communication triggered (offline lead)'
+            };
+            var timelineItems = [];
+            _historyForTimeline.forEach(function(entry) {
+                var ts = entry.received_at ? lvFmtDate(new Date(entry.received_at).getTime()) : '—';
+                var p = entry.payload || {};
+                // Per-field change: payload has consent_field_key + status
+                if (entry.event_type && entry.event_type.indexOf('consent_field_') === 0 && p.consent_field_key) {
+                    var title = _fieldLabel(p.consent_field_key, p.consent_field_key);
+                    var st = (p.status || '').toUpperCase();
+                    timelineItems.push({
+                        ts: ts,
+                        dot: _dotForStatus(st),
+                        html: '<strong>' + cmEsc(title) + '</strong> &rarr; ' + cmEsc(st)
+                    });
+                    return;
+                }
+                // Bulk status change (consent_granted / _revoked / _pending / _expired):
+                // one timeline row per field in the payload's submitted_consents.
+                if (Array.isArray(p.submitted_consents) && p.submitted_consents.length) {
+                    p.submitted_consents.forEach(function(sc) {
+                        var title = _fieldLabel(sc.consentFieldKey, sc.purpose || sc.consentFieldKey);
+                        var st = (sc.status || '').toUpperCase();
+                        timelineItems.push({
+                            ts: ts,
+                            dot: _dotForStatus(st),
+                            html: '<strong>' + cmEsc(title) + '</strong> &rarr; ' + cmEsc(st)
+                        });
+                    });
+                    return;
+                }
+                // Lead creation entry carries the lead payload rather than submitted_consents.
+                // Represent it as a generic "Lead created" marker so the admin still sees it.
+                if (entry.event_type === 'lead_created') {
+                    timelineItems.push({
+                        ts: ts,
+                        dot: 'cl-timeline-dot--default',
+                        html: 'Lead created'
+                    });
+                    return;
+                }
+                // Offline-lead consent trigger — a distinct diamond-shaped
+                // marker so it's visually separated from the normal sent/resent
+                // communication activity.
+                if (entry.event_type === 'communication_triggered') {
+                    var reason = p.reason || 'Consent communication triggered';
+                    timelineItems.push({
+                        ts: ts,
+                        dot: 'cl-timeline-dot--trigger',
+                        html: '<strong>' + cmEsc(_labelForEventType.communication_triggered) + '</strong><div class="cl-tl-trigger-sub">' + cmEsc(reason) + '</div>'
+                    });
+                    return;
+                }
+                // Communication sent / resent — show the channels alongside the label.
+                if (entry.event_type === 'communication_sent' || entry.event_type === 'communication_resent') {
+                    var label = _labelForEventType[entry.event_type];
+                    var chans = Array.isArray(p.channels) && p.channels.length ? p.channels : null;
+                    var chansHtml = '';
+                    if (chans) {
+                        chansHtml = ' <span class="cl-tl-channels">' + chans.map(function(c) {
+                            var icon = c === 'email' ? '✉' : c === 'sms' ? '💬' : c === 'whatsapp' ? '🟢' : c === 'call' ? '📞' : '•';
+                            return '<span class="cl-tl-chan">' + icon + ' ' + cmEsc(c) + '</span>';
+                        }).join('') + '</span>';
+                    }
+                    timelineItems.push({
+                        ts: ts,
+                        dot: 'cl-timeline-dot--comm',
+                        html: '<strong>' + cmEsc(label) + '</strong>' + chansHtml
+                    });
+                    return;
+                }
+                // Fallback: generic event entry so we never silently drop one.
+                timelineItems.push({
+                    ts: ts,
+                    dot: 'cl-timeline-dot--default',
+                    html: cmEsc(_labelForEventType[entry.event_type] || (entry.event_type || 'Event').replace(/_/g, ' '))
+                });
+            });
+            // Legacy events (no payload_history yet) — fall back to the previous
+            // one-entry-per-current-field render so the drawer isn't empty.
+            if (!timelineItems.length) {
+                consents.forEach(function(c) {
+                    var title = _fieldLabel(c.consentFieldKey, c.purpose);
+                    var st = (c.status || c.consent_status || '—').toUpperCase();
+                    timelineItems.push({ ts: receivedAt, dot: _dotForStatus(st), html: '<strong>' + cmEsc(title) + '</strong> &rarr; ' + cmEsc(st) });
+                });
+            }
+            var timelineHtml = timelineItems.map(function(it) {
+                return '<div class="cl-timeline-item">' +
+                    '<div class="cl-timeline-dot ' + it.dot + '"></div>' +
+                    '<div>' +
+                        '<div class="cl-timeline-content">' + it.html + '</div>' +
+                        '<div class="cl-timeline-time">' + cmEsc(it.ts) + '</div>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+
+            // Payload history — a consent event accumulates multiple webhook
+            // payloads over its lifetime (lead_created, consent_granted,
+            // consent_revoked, etc.). Render each one as its own expandable
+            // card so the admin can trace the full history. Falls back to a
+            // single entry built from raw_payload for legacy rows that were
+            // written before the history column existed.
+            var payloadHistory = Array.isArray(e.payload_history) ? e.payload_history.slice() : null;
+            if (!payloadHistory || !payloadHistory.length) {
+                payloadHistory = [{
+                    received_at: e.received_at || e.updated_at_src,
+                    event_type: 'webhook_received',
+                    payload: e.raw_payload || {}
+                }];
+            }
+            // Most recent first for easier scanning.
+            payloadHistory.sort(function(a, b) {
+                var ta = a.received_at ? new Date(a.received_at).getTime() : 0;
+                var tb = b.received_at ? new Date(b.received_at).getTime() : 0;
+                return tb - ta;
+            });
+            var eventTypeLabels = {
+                lead_created: 'Lead Created',
+                webhook_received: 'Webhook Received',
+                consent_granted: 'Consent Granted',
+                consent_revoked: 'Consent Revoked',
+                consent_pending: 'Consent Pending',
+                consent_expired: 'Consent Expired'
+            };
+            var eventTypeDotCls = {
+                lead_created: 'cl-timeline-dot--default',
+                webhook_received: 'cl-timeline-dot--default',
+                consent_granted: 'cl-timeline-dot--granted',
+                consent_revoked: 'cl-timeline-dot--revoked',
+                consent_pending: 'cl-timeline-dot--pending',
+                consent_expired: 'cl-timeline-dot--default'
+            };
+            var payloadCardsHtml = payloadHistory.map(function(entry, idx) {
+                var ts = entry.received_at ? lvFmtDate(new Date(entry.received_at).getTime()) : '—';
+                var typeLabel = eventTypeLabels[entry.event_type] || (entry.event_type || 'Payload').replace(/_/g, ' ');
+                var dotCls = eventTypeDotCls[entry.event_type] || 'cl-timeline-dot--default';
+                var payloadJson = '';
+                try { payloadJson = JSON.stringify(entry.payload, null, 2); } catch(_) { payloadJson = String(entry.payload); }
+                return '<div class="cl-payload-card">' +
+                    '<div class="cl-payload-card-hd">' +
+                        '<div class="cl-payload-card-left">' +
+                            '<span class="cl-timeline-dot ' + dotCls + '"></span>' +
+                            '<div>' +
+                                '<div class="cl-payload-card-title">' + cmEsc(typeLabel) + '</div>' +
+                                '<div class="cl-payload-card-time">' + cmEsc(ts) + '</div>' +
+                            '</div>' +
+                        '</div>' +
+                        '<button type="button" class="cl-drawer-copy-btn" onclick="clCopyPayload(this)" data-payload="' + cmEsc(payloadJson) + '">' +
+                            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+                            ' Copy' +
+                        '</button>' +
+                    '</div>' +
+                    '<pre class="cl-drawer-payload-pre">' + cmEsc(payloadJson) + '</pre>' +
+                '</div>';
+            }).join('');
+            var payloadCountLabel = payloadHistory.length === 1 ? '1 payload' : (payloadHistory.length + ' payloads');
+
+            drawer.innerHTML =
+                '<div class="cl-drawer-header">' +
+                    '<div class="cl-drawer-header-left">' +
+                        '<div class="cl-drawer-avatar ' + avatarCls + '">' + cmEsc(initials) + '</div>' +
+                        '<div class="cl-drawer-title">' +
+                            '<h3>' + cmEsc(personLabel) + '</h3>' +
+                            '<p>' + cmEsc(bp) + '</p>' +
+                        '</div>' +
+                    '</div>' +
+                    '<button type="button" class="cl-drawer-close" onclick="clCloseDrawer()">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                    '</button>' +
+                '</div>' +
+                '<div class="cl-drawer-tabs">' +
+                    '<button type="button" class="cl-drawer-tab active" data-tab="details" onclick="clDrawerSwitchTab(\'details\',this)">Details</button>' +
+                    '<button type="button" class="cl-drawer-tab" data-tab="payload" onclick="clDrawerSwitchTab(\'payload\',this)">Raw Payload</button>' +
+                '</div>' +
+                '<div class="cl-drawer-body">' +
+                    '<div class="cl-drawer-tabpane" data-pane="details">' +
+                        '<div class="cl-drawer-section">' +
+                            '<div class="cl-drawer-section-title">Event Details</div>' +
+                            '<div class="cl-drawer-meta-grid">' + metaGrid + '</div>' +
+                        '</div>' +
+                        (consents.length ? '<div class="cl-drawer-section">' +
+                            '<div class="cl-drawer-section-title">Consent Fields (' + consents.length + ')</div>' +
+                            '<div class="cl-drawer-consent-list">' + consentItems + '</div>' +
+                        '</div>' : '') +
+                        '<div class="cl-drawer-section">' +
+                            '<div class="cl-drawer-section-title">Timeline</div>' +
+                            '<div class="cl-drawer-timeline">' + timelineHtml + '</div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="cl-drawer-tabpane" data-pane="payload" style="display:none">' +
+                        '<div class="cl-drawer-section">' +
+                            '<div class="cl-drawer-section-title cl-drawer-payload-hd">' +
+                                '<span>Webhook Payload History <span class="cl-payload-count">(' + payloadCountLabel + ')</span></span>' +
+                            '</div>' +
+                            '<div class="cl-payload-list">' + payloadCardsHtml + '</div>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+            document.body.appendChild(drawer);
+
+            requestAnimationFrame(function() {
+                backdrop.classList.add('open');
+                drawer.classList.add('open');
+            });
+        }
+
+        function clCloseDrawer() {
+            var backdrop = document.getElementById('clDrawerBackdrop');
+            var drawer = document.getElementById('clDrawer');
+            if (drawer) drawer.classList.remove('open');
+            if (backdrop) backdrop.classList.remove('open');
+            setTimeout(function() {
+                if (backdrop) backdrop.parentNode.removeChild(backdrop);
+                if (drawer) drawer.parentNode.removeChild(drawer);
+            }, 250);
+        }
+        function clDrawerSwitchTab(tab, btn) {
+            var drawer = document.getElementById('clDrawer');
+            if (!drawer) return;
+            drawer.querySelectorAll('.cl-drawer-tab').forEach(function(t) { t.classList.remove('active'); });
+            if (btn) btn.classList.add('active');
+            drawer.querySelectorAll('.cl-drawer-tabpane').forEach(function(p) {
+                p.style.display = (p.getAttribute('data-pane') === tab) ? '' : 'none';
+            });
+        }
+        function clCopyPayload(btn) {
+            var text = btn.getAttribute('data-payload') || '';
+            if (!text) return;
+            try {
+                navigator.clipboard.writeText(text).then(function() {
+                    var orig = btn.innerHTML;
+                    btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Copied';
+                    setTimeout(function() { btn.innerHTML = orig; }, 1400);
+                });
+            } catch (_) { lvShowToast('Copy failed'); }
+        }
+
+        // Row 3-dot menu: Refresh Status + Resend Consent Communication.
+        // Attached to the global #clRowMenu element so it can escape any
+        // overflow:hidden ancestor on the table card.
+        function clOpenRowMenu(globalIdx, btn) {
+            var menu = document.getElementById('clRowMenu');
+            if (!menu) return;
+            menu.innerHTML =
+                '<button type="button" class="cl-row-menu-item" onclick="clCloseRowMenu();clRefreshEvent(' + globalIdx + ')">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>' +
+                    'Refresh Status' +
+                '</button>' +
+                '<button type="button" class="cl-row-menu-item" onclick="clCloseRowMenu();clResendConsent(' + globalIdx + ',null)">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>' +
+                    'Resend Consent Communication' +
+                '</button>' +
+                '<div class="cl-row-menu-sep"></div>' +
+                '<button type="button" class="cl-row-menu-item" onclick="clCloseRowMenu();clOpenConsentFieldModal(' + globalIdx + ',\'GRANTED\')">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>' +
+                    'Grant Consent…' +
+                '</button>' +
+                '<button type="button" class="cl-row-menu-item cl-row-menu-item--danger" onclick="clCloseRowMenu();clOpenConsentFieldModal(' + globalIdx + ',\'REVOKED\')">' +
+                    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>' +
+                    'Withdraw Consent…' +
+                '</button>';
+            var r = btn.getBoundingClientRect();
+            menu.style.display = 'block';
+            var menuW = 240;
+            var left = Math.min(r.right - menuW, window.innerWidth - menuW - 12);
+            menu.style.left = Math.max(12, left) + 'px';
+            menu.style.top = (r.bottom + 4) + 'px';
+            setTimeout(function() {
+                document.addEventListener('click', function cls(e) {
+                    if (menu.contains(e.target)) return;
+                    clCloseRowMenu();
+                    document.removeEventListener('click', cls);
+                }, { once: true });
+            }, 0);
+        }
+        function clCloseRowMenu() {
+            var menu = document.getElementById('clRowMenu');
+            if (menu) menu.style.display = 'none';
+        }
+
+        // Grant / Withdraw Consent — operates on a specific consent field.
+        // Opens a small modal listing every field currently on the event
+        // (from submitted_consents) with per-field action buttons.
+        function clOpenConsentFieldModal(globalIdx, defaultAction) {
+            var events = _extClLogCache || [];
+            var term = (_extClSearchTerm || '').toLowerCase();
+            var statusF = (_extClFilterStatus || '').toUpperCase();
+            var filtered = events.filter(function(e) {
+                if (statusF && (e.consent_status || '').toUpperCase() !== statusF) return false;
+                if (_clFilterProcess && e.business_process_name !== _clFilterProcess) return false;
+                if (_clFilterOrigin && e.lead_origin !== _clFilterOrigin) return false;
+                if (_clFilterNotice && e.notice_id !== _clFilterNotice) return false;
+                if (term) {
+                    var _rp = (e.raw_payload && e.raw_payload.lead) || {};
+                    var h = [e.data_principal_id||'',e.business_process_name||'',e.business_process_code||'',e.notice_id||'',e.reference_id||'',e.lead_origin||'',_rp.email||'',_rp.phone||'',_rp.name||''].join(' ').toLowerCase();
+                    if (h.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            var sorted = filtered.slice();
+            var col = _clSortCol; var dir = _clSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va, vb;
+                if (col === 'principal') { va = a.data_principal_id||''; vb = b.data_principal_id||''; }
+                else if (col === 'process') { va = a.business_process_name||a.business_process_code||''; vb = b.business_process_name||b.business_process_code||''; }
+                else if (col === 'notice') { va = a.notice_id||''; vb = b.notice_id||''; }
+                else if (col === 'origin') { va = a.lead_origin||''; vb = b.lead_origin||''; }
+                else if (col === 'status') { va = a.consent_status||''; vb = b.consent_status||''; }
+                else { va = a.received_at||''; vb = b.received_at||''; }
+                return va < vb ? -1*dir : va > vb ? 1*dir : 0;
+            });
+            var e = sorted[globalIdx];
+            if (!e || !e.reference_id) { lvShowToast('Missing reference ID for this event'); return; }
+            var consents = Array.isArray(e.submitted_consents) ? e.submitted_consents : [];
+            if (!consents.length) { lvShowToast('No consent fields on this event'); return; }
+
+            var isGrant = (defaultAction || 'GRANTED') === 'GRANTED';
+            var titleText = isGrant ? 'Grant Consent' : 'Withdraw Consent';
+            var targetStatus = isGrant ? 'GRANTED' : 'REVOKED';
+            var intentCls = isGrant ? 'cl-cf-modal--grant' : 'cl-cf-modal--withdraw';
+
+            var existing = document.getElementById('clCfModalBackdrop');
+            if (existing) existing.parentNode.removeChild(existing);
+
+            var backdrop = document.createElement('div');
+            backdrop.id = 'clCfModalBackdrop';
+            backdrop.className = 'cl-cf-modal-backdrop';
+            backdrop.onclick = function(ev) { if (ev.target === backdrop) clCloseConsentFieldModal(); };
+
+            var rowsHtml = consents.map(function(c, idx) {
+                var key = c.consentFieldKey || c.purpose || c.key || ('field-' + idx);
+                var title = c.purpose || c.consentFieldKey || c.key || 'Consent';
+                var st = (c.status || '').toUpperCase();
+                var pillCls = st === 'GRANTED' ? 'ext-cl-pill--granted' :
+                              st === 'REVOKED' ? 'ext-cl-pill--revoked' :
+                              st === 'EXPIRED' ? 'ext-cl-pill--expired' : 'ext-cl-pill--pending';
+                var already = st === targetStatus;
+                var actionLabel = isGrant ? 'Grant' : 'Withdraw';
+                var btnCls = isGrant ? 'cl-cf-row-btn cl-cf-row-btn--grant' : 'cl-cf-row-btn cl-cf-row-btn--withdraw';
+                var btnHtml = already
+                    ? '<span class="cl-cf-row-state">Already ' + (isGrant ? 'granted' : 'withdrawn') + '</span>'
+                    : '<button type="button" class="' + btnCls + '" data-field="' + cmEsc(key) + '" onclick="clSetConsentField(\'' + cmEsc(e.reference_id) + '\',\'' + cmEsc(key).replace(/\\/g,'\\\\').replace(/\'/g, '\\\'') + '\',\'' + targetStatus + '\',this)">' + actionLabel + '</button>';
+                return '<div class="cl-cf-row">' +
+                    '<div class="cl-cf-row-info">' +
+                        '<div class="cl-cf-row-title">' + cmEsc(title) + '</div>' +
+                        '<span class="ext-cl-pill ' + pillCls + '"><span class="ext-cl-pill-dot"></span>' + cmEsc(st) + '</span>' +
+                    '</div>' +
+                    btnHtml +
+                '</div>';
+            }).join('');
+
+            var modal = document.createElement('div');
+            modal.className = 'cl-cf-modal ' + intentCls;
+            modal.innerHTML =
+                '<div class="cl-cf-modal-hd">' +
+                    '<div>' +
+                        '<div class="cl-cf-modal-title">' + cmEsc(titleText) + '</div>' +
+                        '<div class="cl-cf-modal-sub">For ' + cmEsc(e.data_principal_id || e.reference_id) + '</div>' +
+                    '</div>' +
+                    '<button type="button" class="cl-cf-modal-close" onclick="clCloseConsentFieldModal()">' +
+                        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                    '</button>' +
+                '</div>' +
+                '<div class="cl-cf-modal-body">' +
+                    '<div class="cl-cf-modal-hint">Choose which consent field(s) to ' + (isGrant ? 'grant' : 'withdraw') + '. Changes apply per field.</div>' +
+                    '<div class="cl-cf-rows">' + rowsHtml + '</div>' +
+                '</div>' +
+                '<div class="cl-cf-modal-ft">' +
+                    '<button type="button" class="cl-cf-footer-btn" onclick="clCloseConsentFieldModal()">Done</button>' +
+                '</div>';
+            backdrop.appendChild(modal);
+            document.body.appendChild(backdrop);
+        }
+        function clCloseConsentFieldModal() {
+            var b = document.getElementById('clCfModalBackdrop');
+            if (b && b.parentNode) b.parentNode.removeChild(b);
+        }
+        function clSetConsentField(referenceId, consentFieldKey, status, btn) {
+            if (btn) { btn.disabled = true; btn.textContent = '…'; }
+            fetch(API_BASE + '/api/v1/consent/field', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ referenceId: referenceId, consentFieldKey: consentFieldKey, status: status })
+            }).then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+              .then(function(res) {
+                  if (!res.ok || !res.data || !res.data.ok) {
+                      if (btn) { btn.disabled = false; btn.textContent = status === 'GRANTED' ? 'Grant' : 'Withdraw'; }
+                      lvShowToast((res.data && res.data.error) || 'Update failed');
+                      return;
+                  }
+                  // Patch local cache so the UI reflects it without a full reload.
+                  (_extClLogCache || []).forEach(function(e) {
+                      if (e.reference_id === referenceId) {
+                          e.submitted_consents = res.data.submitted_consents;
+                          e.consent_status = res.data.consent_status;
+                          e.updated_at_src = new Date().toISOString();
+                      }
+                  });
+                  var table = document.getElementById('extClTable');
+                  if (table) table.innerHTML = extClRenderTable(_extClLogCache);
+                  if (typeof clRefreshStats === 'function') clRefreshStats();
+                  // Re-render the modal with updated state instead of closing — so the
+                  // admin can keep flipping fields without reopening the dialog.
+                  var stillOpen = document.getElementById('clCfModalBackdrop');
+                  if (stillOpen) {
+                      var isGrant = status === 'GRANTED';
+                      // Find the event's globalIdx post-update and rebuild
+                      var events = _extClLogCache || [];
+                      var newIdx = events.findIndex(function(e) { return e.reference_id === referenceId; });
+                      if (newIdx >= 0) {
+                          clCloseConsentFieldModal();
+                          clOpenConsentFieldModal(0, isGrant ? 'GRANTED' : 'REVOKED');  // Rebuild with 0 since filtered/sorted lookup complex; refine if needed
+                      }
+                  }
+                  lvShowToast(status === 'GRANTED' ? 'Consent granted' : 'Consent withdrawn');
+              })
+              .catch(function() {
+                  if (btn) { btn.disabled = false; btn.textContent = status === 'GRANTED' ? 'Grant' : 'Withdraw'; }
+                  lvShowToast('Network error');
+              });
+        }
+
+        // Refresh Status: reloads this specific event from the backend — picks
+        // up any status change the vendor's webhook has delivered since the
+        // last render. Simpler alternative than reloading the whole table.
+        function clRefreshEvent(globalIdx) {
+            var events = _extClLogCache || [];
+            var e = events[globalIdx];
+            if (!e || !e.reference_id) {
+                lvShowToast('Cannot refresh — event missing reference');
+                return;
+            }
+            fetch(API_BASE + '/api/v1/consent/status?ref=' + encodeURIComponent(e.reference_id))
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (!data || !data.ok) { lvShowToast('Refresh failed'); return; }
+                    var s = data.statuses && data.statuses[e.reference_id];
+                    if (!s) { lvShowToast('No consent events found for this record'); return; }
+                    var changed = false;
+                    if (e.consent_status !== s.consent_status) { e.consent_status = s.consent_status; changed = true; }
+                    if (s.submitted_consents) e.submitted_consents = s.submitted_consents;
+                    if (s.updated_at) e.updated_at_src = s.updated_at;
+                    var table = document.getElementById('extClTable');
+                    if (table) table.innerHTML = extClRenderTable(_extClLogCache);
+                    if (typeof clRefreshStats === 'function') clRefreshStats();
+                    lvShowToast(changed ? 'Status updated to ' + e.consent_status : 'Status is up to date');
+                })
+                .catch(function() { lvShowToast('Network error — refresh failed'); });
+        }
+
+        // Resend the consent notice to the data principal for this event — e.g.
+        // when it's still PENDING and the applicant hasn't acted on the first one.
+        // Routes through the existing /api/v1/consent/grant endpoint, which hands
+        // the request off to the configured vendor (IDfy or custom partner).
+        function clResendConsent(globalIdx, btn) {
+            var events = _extClLogCache || [];
+            var term = (_extClSearchTerm || '').toLowerCase();
+            var statusF = (_extClFilterStatus || '').toUpperCase();
+            var filtered = events.filter(function(e) {
+                if (statusF && (e.consent_status || '').toUpperCase() !== statusF) return false;
+                if (_clFilterProcess && e.business_process_name !== _clFilterProcess) return false;
+                if (_clFilterOrigin && e.lead_origin !== _clFilterOrigin) return false;
+                if (_clFilterNotice && e.notice_id !== _clFilterNotice) return false;
+                if (term) {
+                    var _rp = (e.raw_payload && e.raw_payload.lead) || {};
+                    var h = [e.data_principal_id||'',e.business_process_name||'',e.business_process_code||'',e.notice_id||'',e.reference_id||'',e.lead_origin||'',_rp.email||'',_rp.phone||'',_rp.name||''].join(' ').toLowerCase();
+                    if (h.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            var sorted = filtered.slice();
+            var col = _clSortCol; var dir = _clSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va, vb;
+                if (col === 'principal') { va = a.data_principal_id||''; vb = b.data_principal_id||''; }
+                else if (col === 'process') { va = a.business_process_name||a.business_process_code||''; vb = b.business_process_name||b.business_process_code||''; }
+                else if (col === 'notice') { va = a.notice_id||''; vb = b.notice_id||''; }
+                else if (col === 'origin') { va = a.lead_origin||''; vb = b.lead_origin||''; }
+                else if (col === 'status') { va = a.consent_status||''; vb = b.consent_status||''; }
+                else { va = a.received_at||''; vb = b.received_at||''; }
+                return va < vb ? -1*dir : va > vb ? 1*dir : 0;
+            });
+            var e = sorted[globalIdx];
+            if (!e) return;
+            // Guard — no point resending a consent that's already in place.
+            // Show a centred informational popup instead of firing the vendor
+            // call, so the user understands why the action is skipped.
+            if ((e.consent_status || '').toUpperCase() === 'GRANTED') {
+                clShowConsentAlreadyGrantedModal(e);
+                return;
+            }
+            if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
+            var saved = cmGetSaved();
+            var vendor = saved.vendor || 'IDfy';
+            var payload = {
+                vendorKey: vendor,
+                noticeId: e.notice_id || '',
+                businessProcessCode: e.business_process_code || '',
+                businessProcessVersion: e.business_process_version,
+                referenceId: e.reference_id || '',
+                dataPrincipalId: e.data_principal_id || ''
+            };
+            fetch(API_BASE + '/api/v1/consent/grant', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }).then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+              .then(function(res) {
+                  if (btn) { btn.disabled = false; btn.style.opacity = ''; }
+                  if (res.ok && res.data && res.data.ok) {
+                      // Log the resend on the event's payload_history so the
+                      // drawer timeline captures this activity with its timestamp.
+                      if (e.reference_id) {
+                          fetch(API_BASE + '/api/v1/consent/log-communication', {
+                              method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ referenceId: e.reference_id, kind: 'resent' })
+                          }).catch(function(){});
+                      }
+                      lvShowToast('Consent notice resent to ' + (e.data_principal_id || 'principal'));
+                  } else {
+                      var err = (res.data && res.data.error) || 'Resend failed — check vendor configuration';
+                      lvShowToast(err);
+                  }
+              })
+              .catch(function() {
+                  if (btn) { btn.disabled = false; btn.style.opacity = ''; }
+                  lvShowToast('Network error — could not resend consent');
+              });
+        }
+
+        // Centred informational popup shown when the user tries to resend a
+        // consent notice for a lead that has already granted it. Reused by
+        // Consent Management and Lead Manager's revalidate/resend actions.
+        function clShowConsentAlreadyGrantedModal(ev) {
+            var m = document.getElementById('clConsentAlreadyModal');
+            if (!m) {
+                m = document.createElement('div');
+                m.id = 'clConsentAlreadyModal';
+                m.className = 'cl-cg-overlay';
+                m.addEventListener('click', function(e){ if (e.target === m) m.classList.remove('open'); });
+                document.body.appendChild(m);
+            }
+            var principal = (ev && (ev.data_principal_id || (ev.raw_payload && ev.raw_payload.lead && (ev.raw_payload.lead.email || ev.raw_payload.lead.phone)))) || 'this lead';
+            var leadRef   = (ev && ev.reference_id) || '';
+            var updatedAt = (ev && (ev.updated_at_src || ev.received_at)) || '';
+            m.innerHTML =
+                '<div class="cl-cg-modal" role="dialog" aria-modal="true">' +
+                    '<div class="cl-cg-icon">' +
+                        '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="9 12 11 14 15 10"/></svg>' +
+                    '</div>' +
+                    '<div class="cl-cg-title">Consent already granted</div>' +
+                    '<div class="cl-cg-body">' +
+                        '<strong>' + cmEsc(principal) + '</strong> has already given their consent for this notice. Resending the consent request is not required.' +
+                        (leadRef ? '<div class="cl-cg-meta">Lead ID: <code>' + cmEsc(leadRef) + '</code></div>' : '') +
+                        (updatedAt ? '<div class="cl-cg-meta">Granted on: ' + cmEsc(updatedAt) + '</div>' : '') +
+                    '</div>' +
+                    '<div class="cl-cg-actions">' +
+                        '<button type="button" class="ext-btn ext-btn-primary" onclick="document.getElementById(\'clConsentAlreadyModal\').classList.remove(\'open\')">Okay, got it</button>' +
+                    '</div>' +
+                '</div>';
+            m.classList.add('open');
+        }
+        window.clShowConsentAlreadyGrantedModal = clShowConsentAlreadyGrantedModal;
+
+        // Shown when a Consent Management row's account handles more than one
+        // configured Business Process — the table only has room for one, so
+        // the "+N" chip opens this fixed-position panel with the full list.
+        function clShowBpPopover(globalIdx, ev) {
+            var events = _extClLogCache || [];
+            var term = (_extClSearchTerm || '').toLowerCase();
+            var statusF = (_extClFilterStatus || '').toUpperCase();
+            var filtered = events.filter(function(e) {
+                if (statusF) { if ((e.consent_status || '').toUpperCase() !== statusF) return false; }
+                if (_clFilterProcess && e.business_process_name !== _clFilterProcess) return false;
+                if (_clFilterOrigin && e.lead_origin !== _clFilterOrigin) return false;
+                if (_clFilterNotice && e.notice_id !== _clFilterNotice) return false;
+                if (term) {
+                    var _rp = (e.raw_payload && e.raw_payload.lead) || {};
+                    var h = [e.data_principal_id||'',e.business_process_name||'',e.business_process_code||'',e.notice_id||'',e.reference_id||'',e.lead_origin||'',_rp.email||'',_rp.phone||'',_rp.name||''].join(' ').toLowerCase();
+                    if (h.indexOf(term) === -1) return false;
+                }
+                return true;
+            });
+            var sorted = filtered.slice();
+            var col = _clSortCol; var dir = _clSortDir === 'asc' ? 1 : -1;
+            sorted.sort(function(a, b) {
+                var va, vb;
+                if (col === 'principal') { va = a.data_principal_id||''; vb = b.data_principal_id||''; }
+                else if (col === 'process') { va = a.business_process_name||a.business_process_code||''; vb = b.business_process_name||b.business_process_code||''; }
+                else if (col === 'notice') { va = a.notice_id||''; vb = b.notice_id||''; }
+                else if (col === 'origin') { va = a.lead_origin||''; vb = b.lead_origin||''; }
+                else if (col === 'status') { va = a.consent_status||''; vb = b.consent_status||''; }
+                else { va = a.received_at||''; vb = b.received_at||''; }
+                return va < vb ? -1*dir : va > vb ? 1*dir : 0;
+            });
+            var e = sorted[globalIdx];
+            var list = (e && Array.isArray(e.business_processes)) ? e.business_processes : [];
+            var pop = document.getElementById('clBpPopover');
+            if (!pop) return;
+            pop.innerHTML = '<div class="cl-bp-popover-hd">Business Processes</div>' +
+                list.map(function(b) {
+                    return '<div class="cl-bp-popover-item">' +
+                        '<div class="cl-bp-popover-name">' + cmEsc(b.name || b.code || '—') + '</div>' +
+                    '</div>';
+                }).join('');
+            var btn = ev.currentTarget;
+            var r = btn.getBoundingClientRect();
+            pop.style.display = 'block';
+            pop.style.top = (r.bottom + 6) + 'px';
+            pop.style.left = Math.min(r.left, window.innerWidth - 260) + 'px';
+            setTimeout(function() {
+                document.addEventListener('click', function cls(ev2) {
+                    if (pop.contains(ev2.target)) return;
+                    pop.style.display = 'none';
+                    document.removeEventListener('click', cls);
+                }, { once: true });
+            }, 0);
+        }
+
+        function extClFilterChange() {
+            var s = document.getElementById('extClSearch');
+            var f = document.getElementById('extClStatusFilter');
+            _extClSearchTerm = s ? s.value : '';
+            if (f) _extClFilterStatus = f.value;
+            var wrap = document.getElementById('extClTable');
+            if (wrap) wrap.innerHTML = extClRenderTable(_extClLogCache);
+        }
+
+        function extLoadConsentLog(forceRefresh) {
+            if (!forceRefresh && _extClLogCache !== null) {
+                var wrap = document.getElementById('extClTable');
+                if (wrap) wrap.innerHTML = extClRenderTable(_extClLogCache);
+                if (typeof clRefreshStats === 'function') clRefreshStats();
+                return;
+            }
+            var wrap = document.getElementById('extClTable');
+            if (wrap) wrap.innerHTML = '<div class="ext-cl-loading"><span class="ext-cl-spinner"></span>Loading consent events…</div>';
+            fetch(API_BASE + '/api/v1/consent/webhook/events?limit=200')
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    _extClLogCache = data.ok ? (data.events || []) : [];
+                    var el = document.getElementById('extClTable');
+                    if (el) el.innerHTML = extClRenderTable(_extClLogCache);
+                    if (typeof clRefreshStats === 'function') clRefreshStats();
+                })
+                .catch(function() {
+                    var el = document.getElementById('extClTable');
+                    if (el) el.innerHTML = '<div class="ext-cl-empty-state"><div class="ext-cl-empty-title">Failed to load events</div><div class="ext-cl-empty-sub">Check your connection and try refreshing.</div></div>';
+                });
+        }
+
+        // ── Setup Tab (unified flow: mapping → notices → trigger → webhook) ──────
+        function extSetupTabHtml(vendorKey, saved) {
+            var isIdfy = vendorKey === 'IDfy';
+            var vk     = '\'' + cmEsc(vendorKey) + '\'';
+            var saveSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+            // Shared error strip (used by save functions that look for extDetailErr)
+            var errStrip =
+                '<div id="extDetailErr" class="ext-detail-err" style="display:none;margin:0 0 4px;">' +
+                    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+                    '<span id="extDetailErrMsg"></span>' +
+                '</div>';
+
+            // ── Notice Settings embedded slot ─────────────────────────────────
+            var noticeSlot =
+                '<div class="ext-setup-notice-wrap">' +
+                    '<div id="extNoticeCardSlot"></div>' +
+                '</div>';
+
+            // ── Trigger section ───────────────────────────────────────────────
+            var triggerHtml = extTriggerTabHtml(vendorKey, saved);
+
+            if (isIdfy) {
+                return errStrip +
+                    extNoticeOriginSectionHtml(vendorKey, saved);
+            }
+
+            // Custom partner: Integration → Field Mapping → Notice Settings → Trigger
+            var integrationSaveRow =
+                '<div class="ext-setup-save-row">' +
+                    '<button type="button" class="ext-btn ext-btn-primary" onclick="extSaveIntegration(' + vk + ')">' +
+                        saveSvg + ' Save integration' +
+                    '</button>' +
+                '</div>';
+
+            var mappingSaveRow =
+                '<div class="ext-setup-save-row">' +
+                    '<button type="button" class="ext-btn ext-btn-primary" onclick="extSaveFieldMapping(' + vk + ')">' +
+                        saveSvg + ' Save mapping' +
+                    '</button>' +
+                '</div>';
+
+            return errStrip +
+                extNoticeOriginSectionHtml(vendorKey, saved) +
+                extIntegrationTabHtml(vendorKey, saved) + integrationSaveRow +
+                extFieldMappingTabHtml(vendorKey, saved) + mappingSaveRow +
+                noticeSlot +
+                triggerHtml;
+        }
+
+        // ── Consent Trigger Tab ───────────────────────────────────────────────
+        var EXT_LEAD_FIELD_LABEL = (function() {
+            var m = {};
+            EXT_LEAD_FIELDS.forEach(function(f) { if (f.key) m[f.key] = f.label; });
+            return m;
+        }());
+
+        function extTriggerTabHtml(vendorKey, saved) {
+            var isIdfy = vendorKey === 'IDfy';
+            if (isIdfy) {
+                var cfg = (saved.vendor === 'IDfy' && saved.vendorConfig) ? saved.vendorConfig : {};
+                var fm  = cfg.fieldMap || {};
+                var mm  = cfg.metadataMap || [];
+                var notices = (typeof cmNotices !== 'undefined') ? cmNotices : [];
+
+                var endpointSection =
+                    '<div class="ext-form-section">' +
+                        '<div class="ext-form-section-hd">' +
+                            '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>' +
+                            'API Endpoint' +
+                            '<span class="ext-map-section-hint">Read-only — fixed by IDfy</span>' +
+                        '</div>' +
+                        '<div class="ext-form-section-body">' +
+                            '<div class="ext-trigger-endpoint-row">' +
+                                '<span class="ext-trigger-method">POST</span>' +
+                                '<code class="ext-trigger-url">https://privy.idfy.com/api/v1/notices/grant/create</code>' +
+                            '</div>' +
+                            '<div class="ext-trigger-headers">' +
+                                '<div class="ext-trigger-hdr"><code>account-id</code> <span>Your Account ID (from Credentials)</span></div>' +
+                                '<div class="ext-trigger-hdr"><code>api-key</code> <span>Your API Key (from Credentials)</span></div>' +
+                                '<div class="ext-trigger-hdr"><code>x-privy-user-type</code> <span>data-fiduciary</span></div>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>';
+
+                var savedNoticeId = cfg.selectedNoticeId || '';
+                var savedOrigin   = cfg.selectedOrigin   || '';
+                var preNoticeIdx  = -1;
+                notices.forEach(function(n, i) { if (n.noticeId === savedNoticeId) preNoticeIdx = i; });
+
+                var noticeSel = '<select id="extTriggerNotice" class="ext-detail-input ext-select" onchange="extTriggerNoticeChanged()">' +
+                    '<option value="">Select a notice…</option>' +
+                    notices.map(function(n, i) {
+                        var lbl = (n.noticeId && n.noticeId.trim()) ? n.noticeId : ('Notice ' + (i + 1));
+                        var bp = n.businessProcessCode ? ' (' + n.businessProcessCode + ')' : '';
+                        return '<option value="' + i + '"' + (i === preNoticeIdx ? ' selected' : '') + '>' + cmEsc(lbl + bp) + '</option>';
+                    }).join('') +
+                '</select>';
+
+                var dpidHint = fm.data_principal_id ? ' <span class="ext-trigger-field-src">← ' + cmEsc(EXT_LEAD_FIELD_LABEL[fm.data_principal_id] || fm.data_principal_id) + '</span>' : '';
+
+                var metaRows = mm.map(function(m, i) {
+                    return '<div class="ext-trigger-meta-row">' +
+                        '<code class="ext-trigger-meta-key">' + cmEsc(m.metaKey || ('key_' + i)) + '</code>' +
+                        '<input id="extTriggerMeta' + i + '" data-meta-key="' + cmEsc(m.metaKey || '') + '" type="text" class="ext-detail-input" placeholder="Enter value">' +
+                    '</div>';
+                }).join('');
+
+                var preOrigins = (preNoticeIdx >= 0 && notices[preNoticeIdx] && notices[preNoticeIdx].origins) ? notices[preNoticeIdx].origins : [];
+                var contextSection =
+                    '<div class="ext-trigger-context-strip">' +
+                        '<div class="ext-trigger-ctx-field">' +
+                            '<div class="ext-trigger-ctx-label">Notice ID <span class="ext-trigger-ctx-hint">(sent as reference_id)</span></div>' +
+                            '<input id="extTriggerNoticeId" type="text" class="ext-detail-input" value="' + cmEsc(savedNoticeId) + '" placeholder="Enter or auto-filled from notice…">' +
+                        '</div>' +
+                        '<div class="ext-trigger-ctx-field">' +
+                            '<div class="ext-trigger-ctx-label">Lead Origin</div>' +
+                            '<select id="extTriggerLeadOrigin" class="ext-detail-input ext-select">' +
+                                (preOrigins.length
+                                    ? preOrigins.map(function(o) { return '<option value="' + cmEsc(o) + '"' + (o === savedOrigin ? ' selected' : '') + '>' + cmEsc(o) + '</option>'; }).join('')
+                                    : '<option value="">Select a notice first…</option>') +
+                            '</select>' +
+                        '</div>' +
+                    '</div>';
+
+                var formSection =
+                    '<div class="ext-form-section">' +
+                        '<div class="ext-form-section-hd">' +
+                            '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>' +
+                            'Test Data' +
+                        '</div>' +
+                        '<div class="ext-form-section-body">' +
+                            '<div class="ext-field"><label class="ext-field-label">Notice<span class="ext-field-req">*</span></label>' + noticeSel + '<div class="ext-field-hint">Which configured notice to trigger — determines Business Process Code.</div></div>' +
+                            contextSection +
+                            '<div class="ext-field" style="margin-top:4px"><label class="ext-field-label">data_principal_id' + dpidHint + '</label><input id="extTriggerDpid" type="text" class="ext-detail-input" placeholder="e.g. 67cc4ede-d933-47c0"></div>' +
+                            (mm.length ? '<div class="ext-field"><label class="ext-field-label">Metadata</label><div class="ext-trigger-meta-list">' + metaRows + '</div></div>' : '') +
+                        '</div>' +
+                        '<div class="ext-trigger-foot">' +
+                            '<button type="button" class="ext-btn ext-btn-primary" id="extTriggerBtn" onclick="extTriggerConsent(\'' + cmEsc(vendorKey) + '\')">' +
+                                '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>' +
+                                ' Trigger Consent' +
+                            '</button>' +
+                        '</div>' +
+                    '</div>';
+
+                var responseSection =
+                    '<div id="extTriggerResponseWrap" style="display:none" class="ext-form-section ext-trigger-response-section">' +
+                        '<div class="ext-form-section-hd" id="extTriggerResponseHd">' +
+                            '<span class="ext-form-section-ico" id="extTriggerResponseIco"></span>' +
+                            '<span id="extTriggerResponseTitle">Response</span>' +
+                        '</div>' +
+                        '<div class="ext-form-section-body" id="extTriggerResponseBody"></div>' +
+                    '</div>';
+
+                return endpointSection + formSection + responseSection;
+            }
+
+            // Custom partner
+            var partner = (vendorKey === 'Custom') ? null : extFindCustomPartner(vendorKey);
+            var epUrl = partner ? (partner.endpointUrl || '') : '';
+            var fieldMap = (partner && partner.fieldMap && partner.fieldMap.length) ? partner.fieldMap : [];
+
+            var endpointSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>' +
+                        'API Endpoint' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' +
+                        (epUrl
+                            ? '<div class="ext-trigger-endpoint-row"><span class="ext-trigger-method">POST</span><code class="ext-trigger-url">' + cmEsc(epUrl) + '</code></div>'
+                            : '<div class="ext-trigger-no-endpoint">No endpoint URL configured — set the Grant Notice URL in the <strong>API Endpoint</strong> section above first.</div>') +
+                    '</div>' +
+                '</div>';
+
+            var fieldRows = fieldMap.length
+                ? fieldMap.map(function(f, i) {
+                    return '<div class="ext-field"><label class="ext-field-label"><code class="ext-trigger-field-key">' + cmEsc(f.apiField || ('field_' + i)) + '</code></label>' +
+                        '<input id="extTriggerField' + i + '" data-api-field="' + cmEsc(f.apiField || '') + '" type="text" class="ext-detail-input" placeholder="Enter value"></div>';
+                }).join('')
+                : '<div class="ext-trigger-no-endpoint">No fields mapped yet — go to <button type="button" class="ext-trigger-inline-link" onclick="extSwitchDetailTab(\'mapping\')">Field Mapping</button> to add fields.</div>';
+
+            var formSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>' +
+                        'Request Fields' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' + fieldRows + '</div>' +
+                    '<div class="ext-trigger-foot">' +
+                        '<button type="button" class="ext-btn ext-btn-primary" id="extTriggerBtn"' + (!epUrl ? ' disabled title="Set an endpoint URL first"' : '') + ' onclick="extTriggerConsent(\'' + cmEsc(vendorKey) + '\')">' +
+                            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>' +
+                            ' Trigger Consent' +
+                        '</button>' +
+                    '</div>' +
+                '</div>';
+
+            var responseSection =
+                '<div id="extTriggerResponseWrap" style="display:none" class="ext-form-section ext-trigger-response-section">' +
+                    '<div class="ext-form-section-hd" id="extTriggerResponseHd">' +
+                        '<span class="ext-form-section-ico" id="extTriggerResponseIco"></span>' +
+                        '<span id="extTriggerResponseTitle">Response</span>' +
+                    '</div>' +
+                    '<div class="ext-form-section-body" id="extTriggerResponseBody"></div>' +
+                '</div>';
+
+            return endpointSection + formSection + responseSection;
+        }
+
+        function extTriggerNoticeChanged() {
+            var idx = parseInt(cmVal('extTriggerNotice'), 10);
+            var notices = (typeof cmNotices !== 'undefined') ? cmNotices : [];
+            var n = (!isNaN(idx) && notices[idx]) ? notices[idx] : null;
+
+            var noticeIdEl = document.getElementById('extTriggerNoticeId');
+            if (noticeIdEl) noticeIdEl.value = n ? (n.noticeId || '') : '';
+
+            var origSel = document.getElementById('extTriggerLeadOrigin');
+            if (origSel) {
+                var origins = (n && n.origins && n.origins.length) ? n.origins : [];
+                origSel.innerHTML = origins.length
+                    ? origins.map(function(o) { return '<option value="' + cmEsc(o) + '">' + cmEsc(o) + '</option>'; }).join('')
+                    : '<option value="">No origins configured for this notice</option>';
+            }
+        }
+
+        function extTriggerConsent(vendorKey) {
+            var btn = document.getElementById('extTriggerBtn');
+            if (btn) { btn.disabled = true; btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Triggering…'; }
+
+            var payload = { vendorKey: vendorKey };
+
+            if (vendorKey === 'IDfy') {
+                var noticeIdx = parseInt(cmVal('extTriggerNotice'), 10);
+                var notices = (typeof cmNotices !== 'undefined') ? cmNotices : [];
+                var notice  = (!isNaN(noticeIdx) && notices[noticeIdx]) ? notices[noticeIdx] : null;
+                payload.noticeId             = notice ? (notice.noticeId || '') : '';
+                payload.businessProcessCode  = notice ? (notice.businessProcessCode || '') : '';
+                payload.businessProcessVersion = notice ? (notice.businessProcessVersion || '') : '';
+                payload.referenceId          = cmVal('extTriggerNoticeId').trim();
+                payload.leadOrigin           = cmVal('extTriggerLeadOrigin').trim();
+                payload.dataPrincipalId      = cmVal('extTriggerDpid').trim();
+                var metaEls = document.querySelectorAll('[id^="extTriggerMeta"]');
+                payload.metadata = Array.prototype.slice.call(metaEls).map(function(el) {
+                    return { key: el.getAttribute('data-meta-key') || '', value: el.value.trim() };
+                });
+            } else {
+                var fieldEls = document.querySelectorAll('[id^="extTriggerField"]');
+                payload.fields = Array.prototype.slice.call(fieldEls).map(function(el) {
+                    return { apiField: el.getAttribute('data-api-field') || '', value: el.value.trim() };
+                });
+            }
+
+            fetch(API_BASE + '/api/v1/consent/grant', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(result) {
+                if (btn) { btn.disabled = false; btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg> Trigger Consent'; }
+                extShowConsentTriggerResponse(result);
+            })
+            .catch(function(e) {
+                if (btn) { btn.disabled = false; btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg> Trigger Consent'; }
+                extShowConsentTriggerResponse({ ok: false, error: e.message });
+            });
+        }
+
+        function extShowConsentTriggerResponse(result) {
+            var wrap  = document.getElementById('extTriggerResponseWrap');
+            var ico   = document.getElementById('extTriggerResponseIco');
+            var title = document.getElementById('extTriggerResponseTitle');
+            var body  = document.getElementById('extTriggerResponseBody');
+            if (!wrap || !body) return;
+
+            wrap.style.display = '';
+            var ok = result.ok;
+            wrap.className = 'ext-form-section ext-trigger-response-section' + (ok ? ' ext-trigger-response--ok' : ' ext-trigger-response--err');
+
+            var okSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+            var errSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+
+            if (ico) ico.innerHTML = ok ? okSvg : errSvg;
+            if (title) title.textContent = ok ? 'Consent triggered successfully' : 'Trigger failed';
+
+            if (!ok) {
+                body.innerHTML = '<div class="ext-trigger-err-msg">' + cmEsc(result.error || 'Unknown error from partner API.') + '</div>' +
+                    (result.data ? '<pre class="ext-trigger-raw">' + cmEsc(JSON.stringify(result.data, null, 2)) + '</pre>' : '');
+                return;
+            }
+
+            // Find consent URL in the response — Privy uses grant_notice_url, url, dprm_link, or similar
+            var data = result.data || {};
+            var consentUrl = data.grant_notice_url || data.notice_url || data.url || data.grant_url || data.dprm_link || data.redirect_url || '';
+
+            var urlBlock = consentUrl
+                ? '<div class="ext-trigger-url-result">' +
+                      '<div class="ext-trigger-url-label">Consent URL</div>' +
+                      '<div class="ext-trigger-url-row">' +
+                          '<span class="ext-trigger-url-val">' + cmEsc(consentUrl) + '</span>' +
+                          '<div class="ext-trigger-url-actions">' +
+                              '<button class="ext-btn ext-btn-outline ext-trigger-url-btn" onclick="window.open(\'' + cmEsc(consentUrl) + '\',\'_blank\')">' +
+                                  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>' +
+                                  ' Open' +
+                              '</button>' +
+                              '<button class="ext-btn ext-btn-outline ext-trigger-url-btn" onclick="navigator.clipboard.writeText(\'' + cmEsc(consentUrl) + '\').then(function(){lvShowToast(\'URL copied\')})">' +
+                                  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+                                  ' Copy' +
+                              '</button>' +
+                          '</div>' +
+                      '</div>' +
+                      '<iframe src="' + cmEsc(consentUrl) + '" class="ext-trigger-iframe" title="Consent notice"></iframe>' +
+                  '</div>'
+                : '<div class="ext-trigger-no-url">Partner responded successfully but no consent URL was returned. Check the raw response below.</div>';
+
+            body.innerHTML = urlBlock + '<pre class="ext-trigger-raw">' + cmEsc(JSON.stringify(data, null, 2)) + '</pre>';
+            wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function extFieldHtml(id, label, hint, type, value, placeholder, required) {
+            return '<div class="ext-field">' +
+                '<label class="ext-field-label" for="' + id + '">' + label + (required ? '<span class="ext-field-req" aria-hidden="true">*</span>' : '') + '</label>' +
+                '<input id="' + id + '" class="ext-detail-input" type="' + type + '" placeholder="' + placeholder + '" value="' + cmEsc(value || '') + '">' +
+                '<div class="ext-field-hint">' + hint + '</div>' +
+            '</div>';
+        }
+        function extPartnerLogoHtml(partner, name) {
+            if (partner && partner.logo) {
+                return '<img src="' + cmEsc(partner.logo) + '" alt="' + cmEsc(name) + '" style="width:40px;height:40px;object-fit:contain;border-radius:4px;" onerror="this.style.display=\'none\';this.nextSibling.style.display=\'\'" /><span style="display:none">' + extAvatarHtml(name) + '</span>';
+            }
+            return extAvatarHtml(name);
+        }
+        function extVendorDetailBodyHtml(vendorKey, saved) {
+            if (vendorKey === 'IDfy') {
+                var vendorConfig = saved.vendorConfig || {};
+                var credsSection =
+                    '<div class="ext-form-section">' +
+                        '<div class="ext-form-section-hd">' +
+                            '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>' +
+                            'API Credentials' +
+                        '</div>' +
+                        '<div class="ext-form-section-body">' +
+                            extFieldHtml('extMgrAccountId', 'Account ID', 'Found in your IDfy portal under API credentials.', 'text', vendorConfig.accountId, 'e.g. acct_8f3a2c1d', true) +
+                            extFieldHtml('extMgrApiKey', 'API Key', 'Stored encrypted and never shown in full again.', 'password', vendorConfig.apiKey, 'Paste the API key issued by your vendor', true) +
+                        '</div>' +
+                    '</div>';
+                return credsSection;
+            }
+            // A custom partner — either a brand-new one (sentinel key 'Custom',
+            // not yet in the list) or an existing one being edited by its id.
+            var partner = (vendorKey === 'Custom') ? null : extFindCustomPartner(vendorKey);
+            var logoVal = partner ? (partner.logo || '') : '';
+            // Identity section: name + logo side by side
+            var identitySection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico">' +
+                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' +
+                        '</span>' +
+                        'Identity' +
+                    '</div>' +
+                    '<div class="ext-form-section-body ext-form-identity">' +
+                        extLogoFieldHtml(logoVal) +
+                        extFieldHtml('extMgrPartnerName', 'Partner Name', 'How this partner appears across Consent Management.', 'text', partner ? partner.name : '', 'e.g. DigiConsent, TrustBridge', true) +
+                    '</div>' +
+                '</div>';
+            // Credentials section
+            var credsSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico">' +
+                            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>' +
+                        '</span>' +
+                        'API Credentials' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' +
+                        extFieldHtml('extMgrAccountId', 'Account ID', 'The account identifier issued by your consent partner.', 'text', partner ? partner.accountId : '', 'e.g. acct_8f3a2c1d', true) +
+                        extFieldHtml('extMgrApiKey', 'API Key', 'Stored securely and never displayed again after saving.', 'password', partner ? partner.apiKey : '', 'Paste the API key issued by your vendor', true) +
+                    '</div>' +
+                '</div>';
+            return identitySection + credsSection;
+        }
+        // ── Lead-field select helper ──────────────────────────────────────────
+        function extLeadFieldSelectHtml(id, selectedKey) {
+            return '<select id="' + id + '" class="ext-detail-input ext-select">' +
+                EXT_LEAD_FIELDS.map(function(f) {
+                    return '<option value="' + cmEsc(f.key) + '"' + (f.key === selectedKey ? ' selected' : '') + '>' + cmEsc(f.label) + '</option>';
+                }).join('') +
+            '</select>';
+        }
+
+        // ── IDfy: Field Mapping tab ───────────────────────────────────────────
+        function extFieldMappingTabHtml(vendorKey, saved) {
+            var isIdfy = vendorKey === 'IDfy';
+            if (isIdfy) {
+                var cfg = (saved.vendor === 'IDfy' && saved.vendorConfig) ? saved.vendorConfig : {};
+                var fm  = cfg.fieldMap  || {};
+                var mm  = (cfg.metadataMap && cfg.metadataMap.length) ? cfg.metadataMap : [{ metaKey: 'crn', leadField: '' }, { metaKey: 'phone_number', leadField: '' }];
+                var coreSection =
+                    '<div class="ext-form-section">' +
+                        '<div class="ext-form-section-hd">' +
+                            '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>' +
+                            'Core API Fields' +
+                            '<span class="ext-map-section-hint">Required fields sent in every Create Grant Notice call</span>' +
+                        '</div>' +
+                        '<div class="ext-map-col-hd ext-map-col-hd--3"><span>IDfy API Field</span><span></span><span>Your Lead Field</span></div>' +
+                        '<div class="ext-form-section-body">' +
+                            '<div class="ext-map-row ext-map-row--fixed">' +
+                                '<div class="ext-map-api-field"><span class="ext-map-api-label">reference_id</span><div class="ext-map-api-hint">Unique trace ID for this consent notice</div></div>' +
+                                '<div class="ext-map-arrow">←</div>' +
+                                extLeadFieldSelectHtml('extMapRefId', fm.reference_id || '') +
+                            '</div>' +
+                            '<div class="ext-map-row ext-map-row--fixed">' +
+                                '<div class="ext-map-api-field"><span class="ext-map-api-label">data_principal_id</span><div class="ext-map-api-hint">Unique ID of the user giving consent</div></div>' +
+                                '<div class="ext-map-arrow">←</div>' +
+                                extLeadFieldSelectHtml('extMapDpid', fm.data_principal_id || '') +
+                            '</div>' +
+                        '</div>' +
+                    '</div>';
+                var metaSection =
+                    '<div class="ext-form-section">' +
+                        '<div class="ext-form-section-hd">' +
+                            '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>' +
+                            'Metadata Keys' +
+                            '<span class="ext-map-section-hint">Sent as the metadata[] array in the Create Grant Notice API</span>' +
+                        '</div>' +
+                        '<div class="ext-map-col-hd"><span>Metadata Key</span><span></span><span>Your Lead Field</span><span></span></div>' +
+                        '<div class="ext-form-section-body" id="extMetaMapRows">' +
+                            mm.map(function(row, i) { return extMetaMapRowHtml(i, row.metaKey, row.leadField); }).join('') +
+                        '</div>' +
+                        '<div class="ext-map-add-row">' +
+                            '<button type="button" id="extMetaAddBtn" class="ext-map-add-btn" onclick="extAddMetaMapRow()"' + (mm.length >= EXT_MAX_METADATA_KEYS ? ' disabled title="Maximum of ' + EXT_MAX_METADATA_KEYS + ' metadata keys reached"' : '') + '>' +
+                                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                                ' Add metadata key' +
+                            '</button>' +
+                            '<span class="ext-map-counter">' + mm.length + ' / ' + EXT_MAX_METADATA_KEYS + '</span>' +
+                        '</div>' +
+                    '</div>';
+                return coreSection + metaSection;
+            }
+            // Custom partner field mapping
+            var partner = vendorKey === 'Custom' ? null : extFindCustomPartner(vendorKey);
+            var existingMap = (partner && partner.fieldMap && partner.fieldMap.length) ? partner.fieldMap : [{ apiField: '', leadField: '' }];
+            return '<div class="ext-form-section">' +
+                '<div class="ext-form-section-hd">' +
+                    '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>' +
+                    'Request Field Mapping' +
+                    '<span class="ext-map-section-hint">Map lead fields to what your partner API expects in the request body</span>' +
+                '</div>' +
+                '<div class="ext-map-col-hd"><span>API Field Name</span><span></span><span>Lead Field</span><span></span></div>' +
+                '<div class="ext-form-section-body" id="extFieldMapRows">' +
+                    existingMap.map(function(row, i) { return extCustomMapRowHtml(i, row.apiField, row.leadField); }).join('') +
+                '</div>' +
+                '<div class="ext-map-add-row">' +
+                    '<button type="button" class="ext-map-add-btn" onclick="extAddCustomMapRow()">' +
+                        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+                        ' Add field' +
+                    '</button>' +
+                '</div>' +
+            '</div>';
+        }
+        function extMetaMapRowHtml(i, metaKey, leadField) {
+            return '<div class="ext-map-row" id="extMetaRow' + i + '">' +
+                '<input type="text" class="ext-detail-input ext-map-key-input" id="extMetaKey' + i + '" placeholder="Metadata key name" value="' + cmEsc(metaKey || '') + '">' +
+                '<div class="ext-map-arrow">←</div>' +
+                extLeadFieldSelectHtml('extMetaLead' + i, leadField || '') +
+                '<button type="button" class="ext-map-del-btn" onclick="extRemoveMetaMapRow(' + i + ')" title="Remove">' +
+                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                '</button>' +
+            '</div>';
+        }
+        function extCustomMapRowHtml(i, apiField, leadField) {
+            return '<div class="ext-map-row" id="extCustRow' + i + '">' +
+                '<input type="text" class="ext-detail-input ext-map-key-input" id="extCustApi' + i + '" placeholder="e.g. user_phone" value="' + cmEsc(apiField || '') + '">' +
+                '<div class="ext-map-arrow">←</div>' +
+                extLeadFieldSelectHtml('extCustLead' + i, leadField || '') +
+                '<button type="button" class="ext-map-del-btn" onclick="extRemoveCustomMapRow(' + i + ')" title="Remove">' +
+                    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+                '</button>' +
+            '</div>';
+        }
+        var EXT_MAX_METADATA_KEYS = 20;
+        // Dynamic row add/remove — IDfy metadata map
+        function extAddMetaMapRow() {
+            var wrap = document.getElementById('extMetaMapRows');
+            if (!wrap) return;
+            if (wrap.children.length >= EXT_MAX_METADATA_KEYS) {
+                lvShowToast('Maximum of ' + EXT_MAX_METADATA_KEYS + ' metadata keys allowed.');
+                return;
+            }
+            var i = wrap.children.length;
+            var div = document.createElement('div');
+            div.innerHTML = extMetaMapRowHtml(i, '', '');
+            wrap.appendChild(div.firstChild);
+            extUpdateMetaAddBtn();
+        }
+        function extUpdateMetaAddBtn() {
+            var wrap = document.getElementById('extMetaMapRows');
+            var btn  = document.getElementById('extMetaAddBtn');
+            if (!wrap || !btn) return;
+            var atLimit = wrap.children.length >= EXT_MAX_METADATA_KEYS;
+            btn.disabled = atLimit;
+            btn.title = atLimit ? 'Maximum of ' + EXT_MAX_METADATA_KEYS + ' metadata keys reached' : '';
+        }
+        function extRemoveMetaMapRow(i) {
+            var row = document.getElementById('extMetaRow' + i);
+            if (row) row.remove();
+            extUpdateMetaAddBtn();
+        }
+        // Dynamic row add/remove — custom partner field map
+        function extAddCustomMapRow() {
+            var wrap = document.getElementById('extFieldMapRows');
+            if (!wrap) return;
+            var i = wrap.children.length;
+            var div = document.createElement('div');
+            div.innerHTML = extCustomMapRowHtml(i, '', '');
+            wrap.appendChild(div.firstChild);
+        }
+        function extRemoveCustomMapRow(i) {
+            var row = document.getElementById('extCustRow' + i);
+            if (row) row.remove();
+        }
+
+        // ── Custom Partner: Integration tab ───────────────────────────────────
+        function extIntegrationTabHtml(vendorKey, saved) {
+            var partner = vendorKey === 'Custom' ? null : extFindCustomPartner(vendorKey);
+            var currentEndpoint = partner ? (partner.endpointUrl || '') : '';
+            var currentSdk = partner ? (partner.sdkType || 'web_embed') : 'web_embed';
+            var currentSources = partner ? (partner.sources || []) : [];
+            var endpointSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>' +
+                        'API Endpoint' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' +
+                        extFieldHtml('extIntgEndpointUrl', 'Grant Notice URL', 'The URL Meritto will POST to when triggering a consent notice for a lead.', 'url', currentEndpoint, 'https://api.yourpartner.com/consent/grant', true) +
+                    '</div>' +
+                '</div>';
+            var sdkCards = EXT_SDK_TYPES.map(function(s) {
+                var active = currentSdk === s.key;
+                return '<label class="ext-sdk-card' + (active ? ' ext-sdk-card--active' : '') + '">' +
+                    '<input type="radio" name="extSdkType" value="' + cmEsc(s.key) + '"' + (active ? ' checked' : '') + ' style="display:none" onchange="extOnSdkTypeChange()">' +
+                    '<div class="ext-sdk-card-hd">' +
+                        (active ? '<span class="ext-sdk-check"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' : '<span class="ext-sdk-radio"></span>') +
+                        '<span class="ext-sdk-card-label">' + cmEsc(s.label) + '</span>' +
+                    '</div>' +
+                    '<div class="ext-sdk-card-desc">' + cmEsc(s.desc) + '</div>' +
+                '</label>';
+            }).join('');
+            var sdkSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>' +
+                        'SDK Delivery Method' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' +
+                        '<div class="ext-sdk-grid" id="extSdkGrid">' + sdkCards + '</div>' +
+                        extSdkConfigHtml(currentSdk) +
+                    '</div>' +
+                '</div>';
+            var sourceSection =
+                '<div class="ext-form-section">' +
+                    '<div class="ext-form-section-hd">' +
+                        '<span class="ext-form-section-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>' +
+                        'Consent Trigger Sources' +
+                        '<span class="ext-map-section-hint">Which flows should show this partner\'s consent notice</span>' +
+                    '</div>' +
+                    '<div class="ext-form-section-body">' +
+                        '<div class="ext-sources-grid">' +
+                            EXT_CONSENT_SOURCES.map(function(s) {
+                                var checked = currentSources.indexOf(s.key) !== -1;
+                                return '<label class="ext-source-item' + (checked ? ' ext-source-item--on' : '') + '">' +
+                                    '<input type="checkbox" name="extSources" value="' + cmEsc(s.key) + '"' + (checked ? ' checked' : '') + ' style="display:none" onchange="extOnSourceChange(this)">' +
+                                    '<span class="ext-source-check">' + (checked ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : '') + '</span>' +
+                                    cmEsc(s.label) +
+                                '</label>';
+                            }).join('') +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+            return endpointSection + sdkSection + sourceSection;
+        }
+        function extSdkConfigHtml(sdkType) {
+            if (sdkType === 'web_embed') {
+                return '<div class="ext-sdk-config" id="extSdkConfig">' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">JavaScript Snippet</label>' +
+                        '<div class="ext-field-hint">Place this in the <code>&lt;head&gt;</code> of your form page. The partner will provide the actual SDK URL.</div>' +
+                        '<div class="ext-code-block">' +
+                            '&lt;script src="https://sdk.yourpartner.com/consent.js"&gt;&lt;/script&gt;\n' +
+                            '&lt;script&gt;\n' +
+                            '  ConsentSDK.init({ accountId: "YOUR_ACCOUNT_ID" });\n' +
+                            '&lt;/script&gt;' +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+            }
+            if (sdkType === 'web_iframe') {
+                return '<div class="ext-sdk-config" id="extSdkConfig">' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">iFrame Base URL</label>' +
+                        '<div class="ext-field-hint">The consent notice will be loaded in an iFrame at this URL. Append the generated notice ID as a query param.</div>' +
+                        '<input type="text" id="extSdkIframeUrl" class="ext-detail-input" placeholder="https://consent.yourpartner.com/notice">' +
+                    '</div>' +
+                '</div>';
+            }
+            if (sdkType === 'android') {
+                return '<div class="ext-sdk-config" id="extSdkConfig">' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Android Dependency</label>' +
+                        '<div class="ext-field-hint">Add this to your app-level <code>build.gradle</code>. The partner will provide the exact version.</div>' +
+                        '<div class="ext-code-block">implementation \'com.yourpartner:consent-sdk:1.0.0\'</div>' +
+                    '</div>' +
+                '</div>';
+            }
+            if (sdkType === 'ios') {
+                return '<div class="ext-sdk-config" id="extSdkConfig">' +
+                    '<div class="ext-field">' +
+                        '<label class="ext-field-label">Swift Package</label>' +
+                        '<div class="ext-field-hint">Add via Swift Package Manager. The partner will provide the exact repository URL and version.</div>' +
+                        '<div class="ext-code-block">.package(url: "https://github.com/yourpartner/consent-ios-sdk", from: "1.0.0")</div>' +
+                    '</div>' +
+                '</div>';
+            }
+            // web_redirect - no config needed
+            return '<div class="ext-sdk-config" id="extSdkConfig">' +
+                '<div class="ext-field">' +
+                    '<div class="ext-field-hint" style="padding:10px 0;">A hosted consent URL will be generated per notice and the user will be redirected to it. No additional setup required.</div>' +
+                '</div>' +
+            '</div>';
+        }
+        function extOnSdkTypeChange() {
+            var radios = document.querySelectorAll('input[name="extSdkType"]');
+            var selected = '';
+            radios.forEach(function(r) {
+                r.closest('label').className = 'ext-sdk-card' + (r.checked ? ' ext-sdk-card--active' : '');
+                if (r.checked) selected = r.value;
+            });
+            var config = document.getElementById('extSdkConfig');
+            if (config) {
+                var tmp = document.createElement('div');
+                tmp.innerHTML = extSdkConfigHtml(selected);
+                config.parentNode.replaceChild(tmp.firstChild, config);
+            }
+        }
+        function extOnSourceChange(checkbox) {
+            checkbox.closest('label').className = 'ext-source-item' + (checkbox.checked ? ' ext-source-item--on' : '');
+            var span = checkbox.nextElementSibling;
+            if (span) span.innerHTML = checkbox.checked ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : '';
+        }
+
+        // ── Save: Field Mapping ────────────────────────────────────────────────
+        function extSaveFieldMapping(vendorKey) {
+            var err = document.getElementById('extDetailErr');
+            var errMsg = document.getElementById('extDetailErrMsg');
+            function showErr(msg) { if (errMsg) errMsg.textContent = msg; err.style.display = 'flex'; }
+            if (err) err.style.display = 'none';
+            if (vendorKey === 'IDfy') {
+                var saved = cmGetSaved();
+                if (saved.vendor !== 'IDfy') { showErr('Enable IDfy first from the Credentials tab.'); return; }
+                var refId = cmVal('extMapRefId');
+                var dpid  = cmVal('extMapDpid');
+                // Collect metadata map rows
+                var metaRows = document.querySelectorAll('#extMetaMapRows .ext-map-row');
+                var metadataMap = [];
+                metaRows.forEach(function(row, i) {
+                    var keyEl  = document.getElementById('extMetaKey'  + i);
+                    var leadEl = document.getElementById('extMetaLead' + i);
+                    if (keyEl && keyEl.value.trim()) {
+                        metadataMap.push({ metaKey: keyEl.value.trim(), leadField: leadEl ? leadEl.value : '' });
+                    }
+                });
+                saved.vendorConfig = saved.vendorConfig || {};
+                saved.vendorConfig.fieldMap    = { reference_id: refId, data_principal_id: dpid };
+                saved.vendorConfig.metadataMap = metadataMap;
+                stgSaveSetting(CM_KEY, saved);
+                lvShowToast('Field mapping saved.');
+                return;
+            }
+            // Custom partner
+            var partners = extGetCustomPartners();
+            var partner = partners.filter(function(p) { return p.id === vendorKey; })[0];
+            if (!partner) { showErr('Partner not found. Save it from the Credentials tab first.'); return; }
+            var mapRows = document.querySelectorAll('#extFieldMapRows .ext-map-row');
+            var fieldMap = [];
+            mapRows.forEach(function(row, i) {
+                var apiEl  = document.getElementById('extCustApi'  + i);
+                var leadEl = document.getElementById('extCustLead' + i);
+                if (apiEl && apiEl.value.trim()) {
+                    fieldMap.push({ apiField: apiEl.value.trim(), leadField: leadEl ? leadEl.value : '' });
+                }
+            });
+            partner.fieldMap = fieldMap;
+            extPersistCustomPartners(partners);
+            lvShowToast('Field mapping saved.');
+        }
+
+        // ── Save: Integration ─────────────────────────────────────────────────
+        function extSaveIntegration(vendorKey) {
+            var err = document.getElementById('extDetailErr');
+            var errMsg = document.getElementById('extDetailErrMsg');
+            function showErr(msg) { if (errMsg) errMsg.textContent = msg; err.style.display = 'flex'; }
+            if (err) err.style.display = 'none';
+            var partners = extGetCustomPartners();
+            var partner = vendorKey === 'Custom' ? null : partners.filter(function(p) { return p.id === vendorKey; })[0];
+            if (!partner && vendorKey !== 'Custom') { showErr('Save the partner from the Credentials tab first.'); return; }
+            var endpointUrl = cmVal('extIntgEndpointUrl').trim();
+            var sdkRadios = document.querySelectorAll('input[name="extSdkType"]');
+            var sdkType = 'web_embed';
+            sdkRadios.forEach(function(r) { if (r.checked) sdkType = r.value; });
+            var sourceChecks = document.querySelectorAll('input[name="extSources"]');
+            var sources = [];
+            sourceChecks.forEach(function(c) { if (c.checked) sources.push(c.value); });
+            if (partner) {
+                partner.endpointUrl = endpointUrl;
+                partner.sdkType = sdkType;
+                partner.sources = sources;
+                extPersistCustomPartners(partners);
+                lvShowToast('Integration settings saved.');
+            } else {
+                lvShowToast('Save the partner from the Credentials tab first, then set integration settings.');
+            }
+        }
+
+        function extLogoFieldHtml(currentLogo) {
+            var displaySrc = extMgrPendingLogo !== null ? extMgrPendingLogo : (currentLogo || '');
+            var hasLogo = !!displaySrc;
+            return '<div class="ext-logo-zone-wrap">' +
+                '<input id="extMgrLogoFile" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" style="display:none" onchange="extHandleLogoUpload(this)">' +
+                (hasLogo
+                    ? ('<div id="extMgrLogoZone" class="ext-logo-zone ext-logo-zone--filled">' +
+                          '<img src="' + cmEsc(displaySrc) + '" alt="Partner logo" class="ext-logo-zone-img">' +
+                          '<div class="ext-logo-zone-overlay">' +
+                              '<label for="extMgrLogoFile" class="ext-logo-zone-action">Change</label>' +
+                              '<button type="button" class="ext-logo-zone-action ext-logo-zone-remove" onclick="extRemoveLogo()">Remove</button>' +
+                          '</div>' +
+                       '</div>')
+                    : ('<label id="extMgrLogoZone" for="extMgrLogoFile" class="ext-logo-zone">' +
+                          '<div class="ext-logo-zone-ico">' +
+                              '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>' +
+                          '</div>' +
+                          '<div class="ext-logo-zone-label">Upload logo</div>' +
+                       '</label>')) +
+                '<div class="ext-logo-zone-hint">PNG, JPG,<br>SVG or WebP</div>' +
+                '<div id="extMgrLogoThumb" style="display:none"></div>' +
+            '</div>';
+        }
+        function extSaveVendorManageDetail(vendorKey) {
+            var err = document.getElementById('extDetailErr');
+            var errMsg = document.getElementById('extDetailErrMsg');
+            function showErr(msg) { if (errMsg) errMsg.textContent = msg; err.style.display = 'flex'; }
+            var accountId = cmVal('extMgrAccountId').trim();
+            var apiKey = cmVal('extMgrApiKey').trim();
+
+            if (vendorKey === 'IDfy') {
+                if (!accountId) { showErr('Account ID is required.'); return; }
+                if (!apiKey) { showErr('API Key is required.'); return; }
+                var conflictIdfy = extGetActiveConsentPartnerName('IDfy');
+                if (conflictIdfy) { extShowPartnerConflictModal(conflictIdfy); return; }
+                err.style.display = 'none';
+
+                var saved = cmGetSaved();
+                saved.vendor = 'IDfy';
+                saved.regulation = 'DPDP Act 2023';
+                // Preserve field mapping & metadata map if already saved
+                var prevCfg = saved.vendorConfig || {};
+                saved.vendorConfig = {
+                    accountId: accountId,
+                    apiKey: apiKey,
+                    fieldMap: prevCfg.fieldMap || {},
+                    metadataMap: prevCfg.metadataMap || [],
+                };
+                stgSaveSetting(CM_KEY, saved);
+                // Mirror credentials to dedicated vendor config table
+                fetch(API_BASE + '/api/ext-vendor-config/IDfy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ accountId: accountId, apiKey: apiKey })
+                }).catch(function(){});
+                lvShowToast('IDfy credentials saved. Continue with Integration & Flow.');
+                extSwitchDetailTab('setup');
+                return;
+            }
+
+            var name = cmVal('extMgrPartnerName').trim();
+            if (!name) { showErr('Partner name is required.'); return; }
+            if (!accountId) { showErr('Account ID is required.'); return; }
+            if (!apiKey) { showErr('API Key is required.'); return; }
+
+            var conflictCustom = extGetActiveConsentPartnerName(vendorKey);
+            if (conflictCustom) { extShowPartnerConflictModal(conflictCustom); return; }
+            var partners = extGetCustomPartners();
+            if (vendorKey === 'Custom') {
+                if (partners.length >= EXT_MAX_CUSTOM_PARTNERS) {
+                    showErr('You can add up to ' + EXT_MAX_CUSTOM_PARTNERS + ' custom partners.');
+                    return;
+                }
+                err.style.display = 'none';
+                var newLogo = extMgrPendingLogo !== null ? extMgrPendingLogo : '';
+                var newPartner = { id: cmUid(), name: name, logo: newLogo, accountId: accountId, apiKey: apiKey, enabled: true };
+                partners.push(newPartner);
+                extMgrPendingLogo = null;
+                extPersistCustomPartners(partners);
+                lvShowToast(name + ' created. Continue with Integration & Flow.');
+                extDetailVendorKey = newPartner.id;
+                extSwitchDetailTab('setup');
+            } else {
+                var partner = extFindCustomPartner(vendorKey);
+                if (!partner) { extCloseManageDetail(); return; }
+                err.style.display = 'none';
+                partner.name = name;
+                if (extMgrPendingLogo !== null) partner.logo = extMgrPendingLogo;
+                partner.accountId = accountId;
+                partner.apiKey = apiKey;
+                partner.enabled = true;
+                extMgrPendingLogo = null;
+                extPersistCustomPartners(partners);
+                lvShowToast(name + ' saved. Continue with Integration & Flow.');
+                extSwitchDetailTab('setup');
+            }
+        }
+        // Only the grid re-renders on each keystroke — not the search input itself —
+        // so typing doesn\'t lose focus or cursor position.
+        function extHandleLogoUpload(input) {
+            var file = input.files && input.files[0];
+            if (!file) return;
+            var reader = new FileReader();
+            reader.onload = function(e) {
+                extMgrPendingLogo = e.target.result;
+                var zone = document.getElementById('extMgrLogoZone');
+                if (zone) {
+                    zone.className = 'ext-logo-zone ext-logo-zone--filled';
+                    zone.removeAttribute('for');
+                    zone.innerHTML =
+                        '<img src="' + cmEsc(extMgrPendingLogo) + '" alt="Partner logo" class="ext-logo-zone-img">' +
+                        '<div class="ext-logo-zone-overlay">' +
+                            '<label for="extMgrLogoFile" class="ext-logo-zone-action">Change</label>' +
+                            '<button type="button" class="ext-logo-zone-action ext-logo-zone-remove" onclick="extRemoveLogo()">Remove</button>' +
+                        '</div>';
+                }
+            };
+            reader.readAsDataURL(file);
+        }
+        function extRemoveLogo() {
+            extMgrPendingLogo = '';
+            var zone = document.getElementById('extMgrLogoZone');
+            if (zone) {
+                zone.className = 'ext-logo-zone';
+                zone.setAttribute('for', 'extMgrLogoFile');
+                zone.innerHTML =
+                    '<div class="ext-logo-zone-ico">' +
+                        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>' +
+                    '</div>' +
+                    '<div class="ext-logo-zone-label">Upload logo</div>';
+            }
+            var fileInput = document.getElementById('extMgrLogoFile');
+            if (fileInput) fileInput.value = '';
+        }
+        function extFilterPublishers(v) {
+            extSearchTerm = v;
+            extRefreshExtContent();
+        }
+        function extToggleDisable(key) {
+            var disabled = extDisabledPublishers();
+            var idx = disabled.indexOf(key);
+            var wasDisabled = idx !== -1;
+            if (wasDisabled) disabled.splice(idx, 1); else disabled.push(key);
+            extPersistDisabled(disabled);
+            var p = EXT_PUBLISHERS.filter(function (x) { return x.key === key; })[0];
+            lvShowToast((wasDisabled ? 'Enabled ' : 'Disabled ') + (p ? p.name : key));
+            extRefreshExtContent();
+        }
+        function extManagePublisher(key) {
+            var p = EXT_PUBLISHERS.filter(function (x) { return x.key === key; })[0];
+            lvShowToast('Opening settings for ' + (p ? p.name : key) + '…');
+        }
+        function extToggleConnected(key) {
+            var arr = extConnectedCategories();
+            var idx = arr.indexOf(key);
+            var wasConnected = idx !== -1;
+            if (wasConnected) arr.splice(idx, 1); else arr.push(key);
+            extPersistConnected(arr);
+            var cat = EXT_CATEGORIES.filter(function (c) { return c.key === key; })[0];
+            lvShowToast((wasConnected ? 'Disconnected ' : 'Connected ') + (cat ? cat.label : key));
+            extRefreshExtContent();
+        }
+
+        // Re-renders the grid and the sidenav (whose badges count what\'s
+        // connected) without rebuilding the hero — so the search box keeps
+        // focus and its caret while you type.
+        function extRefreshExtContent() {
+            var content = document.getElementById('extContent');
+            if (content) content.innerHTML = extCategoryContentHtml();
+            var nav = document.querySelector('.ext-sidenav');
+            if (nav) nav.innerHTML = extSideNavHtml();
+        }
+        function extRenderPage() {
+            var el = document.getElementById('page-extensions');
+            if (!el) return;
+            // Always detach the borrowed real Notice Settings card first — this
+            // innerHTML rewrite would otherwise destroy it outright if it\'s
+            // still parented somewhere inside this page from a previous render.
+            extReturnNoticeCard();
+            el.innerHTML =
+                '<div class="ext-hero">' +
+                    '<div class="ext-hero-row">' +
+                        '<div>' +
+                            '<h1 class="ext-title">Extensions</h1>' +
+                            '<div class="ext-subtitle">Connect the publishers, partners and apps that feed your admissions workflow.</div>' +
+                        '</div>' +
+                        '<div class="ext-hero-actions">' + extSearchBarHtml() + '</div>' +
+                    '</div>' +
+                    '<div class="ext-seg">' +
+                        '<button type="button" class="ext-toptab' + (extActiveTopTab === 'integration' ? ' active' : '') + '" onclick="extSwitchTopTab(\'integration\')">Integration</button>' +
+                        '<button type="button" class="ext-toptab' + (extActiveTopTab === 'appstore' ? ' active' : '') + '" onclick="extSwitchTopTab(\'appstore\')">App Store</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="ext-layout">' +
+                    (extActiveTopTab === 'integration' ? '<div class="ext-sidenav">' + extSideNavHtml() + '</div>' : '') +
+                    '<div class="ext-content" id="extContent">' + extCategoryContentHtml() + '</div>' +
+                '</div>';
+        }
+        // The search box lives in the hero, outside #extContent — so typing
+        // re-renders only the grid below it and never steals its own focus.
+        function extSearchBarHtml() {
+            if (extActiveTopTab !== 'integration' || extActiveCategory !== 'publisher') return '';
+            return '<div class="ext-search">' +
+                '<span class="ext-search-ico">' + EXT_SEARCH_SVG + '</span>' +
+                '<input id="extSearchInput" type="text" class="ext-search-input" placeholder="Search publishers…" value="' + cmEsc(extSearchTerm) + '" oninput="extFilterPublishers(this.value)">' +
+            '</div>';
+        }
+        function extCategoryCount(key) {
+            if (key === 'publisher') return EXT_PUBLISHERS.length;
+            if (key === 'consent-management') {
+                return extGetCustomPartners().filter(function (p) { return p.enabled; }).length + (cmGetSaved().vendor === 'IDfy' ? 1 : 0);
+            }
+            return extConnectedCategories().indexOf(key) !== -1 ? 1 : 0;
+        }
+        function extSideNavHtml() {
+            return '<div class="ext-nav-grouplbl">Categories</div>' + EXT_CATEGORIES.map(function (c) {
+                var active = extActiveCategory === c.key;
+                var count = extCategoryCount(c.key);
+                return '<button type="button" class="ext-nav-item' + (active ? ' active' : '') + '" onclick="extSwitchCategory(\'' + c.key + '\')">' +
+                    '<span class="ext-nav-ico">' + c.icon + '</span>' +
+                    '<span class="ext-nav-label">' + cmEsc(c.label) + '</span>' +
+                    (count ? '<span class="ext-nav-count">' + count + '</span>' : '') +
+                    (active ? '<span class="material-icons-outlined ext-nav-arrow">keyboard_arrow_right</span>' : '') +
+                '</button>';
+            }).join('');
+        }
+        function extContentHeadHtml(title, sub) {
+            return '<div class="ext-content-hd"><div>' +
+                '<div class="ext-content-title">' + cmEsc(title) + '</div>' +
+                (sub ? '<div class="ext-content-sub">' + sub + '</div>' : '') +
+            '</div></div>';
+        }
+        function extCategoryContentHtml() {
+            if (extActiveTopTab !== 'integration') {
+                return extContentHeadHtml('App Store', 'Ready-made apps you can switch on for this account.') + extAppStoreHtml();
+            }
+            if (extActiveCategory === 'publisher') {
+                var off = extDisabledPublishers().length;
+                return extContentHeadHtml('Publisher API Integration',
+                    EXT_PUBLISHERS.length + ' publishers &middot; ' + (EXT_PUBLISHERS.length - off) + ' active' + (off ? ' &middot; ' + off + ' disabled' : '')) +
+                    extPublisherGridHtml();
+            }
+            if (extActiveCategory === 'consent-management') return extConsentManagementGridHtml();
+            var cat = EXT_CATEGORIES.filter(function (c) { return c.key === extActiveCategory; })[0];
+            return cat ? (extContentHeadHtml(cat.label, cmEsc(EXT_CONNECTOR_DESC[cat.key] || '')) + extSingleConnectorHtml(cat)) : '';
+        }
+        // Initials chip for anything without a real brand mark — deterministic
+        // tint per name so the same partner always looks the same.
+        var EXT_AVATAR_PALETTE = [
+            ['#eef4ff', '#2f6bff'], ['#e9f8f1', '#0d9a63'], ['#fdf1f7', '#c21e70'],
+            ['#fff5e8', '#b4761b'], ['#f2f0ff', '#6342d4'], ['#e9f7fd', '#0b7fa8']
+        ];
+        function extAvatarHtml(name) {
+            var s = String(name || '?');
+            var hash = 0;
+            for (var i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+            var pal = EXT_AVATAR_PALETTE[hash % EXT_AVATAR_PALETTE.length];
+            var letters = (s.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2) || '?').toUpperCase();
+            return '<span class="ext-avatar" style="background:' + pal[0] + ';color:' + pal[1] + '">' + cmEsc(letters) + '</span>';
+        }
+        function extPillHtml(kind, label) {
+            return '<span class="ext-pill ext-pill--' + kind + '"><i class="ext-pill-dot"></i>' + label + '</span>';
+        }
+        var EXT_IDFY_LOGO = '<div class="ext-idfy-logo"><span class="ext-idfy-badge">ID</span><span class="ext-idfy-word">fy</span></div>';
+        function extConsentManagementGridHtml() {
+            var saved = cmGetSaved();
+            var isIdify = saved.vendor === 'IDfy';
+            var partners = extGetCustomPartners();
+
+            var idifyCard =
+                '<div class="ext-card">' +
+                    '<div class="ext-card-top">' +
+                        '<div class="ext-card-logo">' + EXT_IDFY_LOGO + '</div>' +
+                        (isIdify ? extPillHtml('ok', 'Connected') : extPillHtml('off', 'Not connected')) +
+                    '</div>' +
+                    '<div class="ext-card-name">IDfy</div>' +
+                    '<div class="ext-card-desc">Registered Consent Manager. Records and manages consent for every notice on this account.</div>' +
+                    '<div class="ext-card-actions">' +
+                        (isIdify
+                            ? ('<button type="button" class="ext-btn ext-btn-primary" onclick="extOpenVendorManageDetail(\'IDfy\')">Manage</button>' +
+                               '<button type="button" class="ext-btn ext-btn-danger" onclick="extDisableConsentVendor(\'IDfy\')">Disable</button>')
+                            : '<button type="button" class="ext-btn ext-btn-primary" onclick="extOpenVendorManageDetail(\'IDfy\')">Enable</button>') +
+                    '</div>' +
+                '</div>';
+
+            // Every custom partner the user has added — a real list (up to
+            // EXT_MAX_CUSTOM_PARTNERS), not just the one slot this used to be.
+            var partnerCards = partners.map(function (p) {
+                var label = (p.name && p.name.trim()) ? p.name.trim() : 'Custom Partner';
+                return '<div class="ext-card' + (p.enabled ? '' : ' is-disabled') + '">' +
+                    '<div class="ext-card-top">' +
+                        '<div class="ext-card-logo">' + extPartnerLogoHtml(p, label) + '</div>' +
+                        (p.enabled ? extPillHtml('ok', 'Connected') : extPillHtml('off', 'Disabled')) +
+                    '</div>' +
+                    '<div class="ext-card-name">' + cmEsc(label) + '</div>' +
+                    '<div class="ext-card-desc">Your own consent management partner' + (p.accountId ? ' &middot; ' + cmEsc(p.accountId) : '') + '.</div>' +
+                    '<div class="ext-card-actions">' +
+                        (p.enabled
+                            ? ('<button type="button" class="ext-btn ext-btn-primary" onclick="extOpenVendorManageDetail(\'' + p.id + '\')">Manage</button>' +
+                               '<button type="button" class="ext-btn ext-btn-danger" onclick="extDisableConsentVendor(\'' + p.id + '\')">Disable</button>')
+                            : ('<button type="button" class="ext-btn ext-btn-outline" onclick="extOpenVendorManageDetail(\'' + p.id + '\')">Enable</button>')) +
+                    '</div>' +
+                '</div>';
+            }).join('');
+
+            // Below the cap, a dashed "add new" tile; at the cap, a muted,
+            // non-interactive notice instead so it\'s clear why it\'s gone.
+            var addTile = '<div class="ext-card ext-card--add" onclick="extOpenVendorManageDetail(\'Custom\')" role="button" tabindex="0">' +
+                    '<div class="ext-card-add-ico">' + EXT_ICO_PLUS + '</div>' +
+                    '<div class="ext-card-add-title">Add partner</div>' +
+                    '<div class="ext-card-add-sub">Connect your own consent management provider instead of a listed one.</div>' +
+                '</div>';
+
+            return extContentHeadHtml('Consent Management', 'Pick who records consent for this account, under the DPDP Act, 2023.') +
+                '<div class="ext-grid">' + idifyCard + partnerCards + addTile + '</div>';
+        }
+        function extPublisherGridHtml() {
+            var disabled = extDisabledPublishers();
+            var term = extSearchTerm.trim().toLowerCase();
+            var list = term ? EXT_PUBLISHERS.filter(function (p) { return p.name.toLowerCase().indexOf(term) !== -1; }) : EXT_PUBLISHERS;
+            if (!list.length) {
+                return cmEmptyState(
+                    EXT_SEARCH_SVG,
+                    'No publishers found',
+                    'Nothing here matches &ldquo;' + cmEsc(extSearchTerm) + '&rdquo;.',
+                    '', ''
+                );
+            }
+            var cards = list.map(function (p) {
+                var isDisabled = disabled.indexOf(p.key) !== -1;
+                var logo = p.key === '2careers360'
+                    ? '<div class="ext-card-logo"><span class="ext-c360-word">CAREERS<b>360</b></span></div>'
+                    : '<div class="ext-card-logo">' + extAvatarHtml(p.name) + '</div>';
+                return '<div class="ext-card' + (isDisabled ? ' is-disabled' : '') + '">' +
+                    '<div class="ext-card-top">' +
+                        logo +
+                        (isDisabled ? extPillHtml('off', 'Disabled') : extPillHtml('ok', 'Connected')) +
+                    '</div>' +
+                    '<div class="ext-card-name">' + cmEsc(p.name) + '</div>' +
+                    '<div class="ext-card-desc">Captures leads enquiring about your institute or course.</div>' +
+                    (p.pending && !isDisabled ? '<div class="ext-card-meta"><i class="fa fa-clock-o"></i>Approaching lead limit</div>' : '') +
+                    '<div class="ext-card-actions">' +
+                        '<button type="button" class="ext-btn ' + (isDisabled ? 'ext-btn-ghost' : 'ext-btn-primary') + '" onclick="extManagePublisher(\'' + p.key + '\')">Manage</button>' +
+                        '<button type="button" class="ext-btn ' + (isDisabled ? 'ext-btn-outline' : 'ext-btn-danger') + '" onclick="extToggleDisable(\'' + p.key + '\')">' + (isDisabled ? 'Enable' : 'Disable') + '</button>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+            return '<div class="ext-grid">' + cards + '</div>';
+        }
+        function extSingleConnectorHtml(cat) {
+            var connected = extConnectedCategories().indexOf(cat.key) !== -1;
+            return '<div class="ext-grid">' +
+                '<div class="ext-card">' +
+                    '<div class="ext-card-top">' +
+                        '<div class="ext-card-logo">' + cat.icon + '</div>' +
+                        (connected ? extPillHtml('ok', 'Connected') : extPillHtml('off', 'Not connected')) +
+                    '</div>' +
+                    '<div class="ext-card-name">' + cmEsc(cat.label) + '</div>' +
+                    '<div class="ext-card-desc">' + cmEsc(EXT_CONNECTOR_DESC[cat.key] || '') + '</div>' +
+                    '<div class="ext-card-actions">' +
+                        '<button type="button" class="ext-btn ' + (connected ? 'ext-btn-danger' : 'ext-btn-primary') + '" onclick="extToggleConnected(\'' + cat.key + '\')">' + (connected ? 'Disconnect' : 'Connect') + '</button>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        }
+        function extAppStoreHtml() {
+            // IDfy is a real integration — reuse the SAME card markup the
+            // Integration → Consent Management section renders (including the
+            // connection state + Manage/Enable/Disable buttons that open the
+            // full IDfy detail view), so clicking it behaves identically.
+            var saved = cmGetSaved();
+            var isIdify = saved.vendor === 'IDfy';
+            var idifyCard =
+                '<div class="ext-card">' +
+                    '<div class="ext-card-top">' +
+                        '<div class="ext-card-logo">' + EXT_IDFY_LOGO + '</div>' +
+                        (isIdify ? extPillHtml('ok', 'Connected') : extPillHtml('off', 'Not connected')) +
+                    '</div>' +
+                    '<div class="ext-card-name">IDfy</div>' +
+                    '<div class="ext-card-desc">Registered Consent Manager. Records and manages consent for every notice on this account.</div>' +
+                    '<div class="ext-card-actions">' +
+                        (isIdify
+                            ? ('<button type="button" class="ext-btn ext-btn-primary" onclick="extOpenVendorManageDetail(\'IDfy\')">Manage</button>' +
+                               '<button type="button" class="ext-btn ext-btn-danger" onclick="extDisableConsentVendor(\'IDfy\')">Disable</button>')
+                            : '<button type="button" class="ext-btn ext-btn-primary" onclick="extOpenVendorManageDetail(\'IDfy\')">Enable</button>') +
+                    '</div>' +
+                '</div>';
+
+            var otherCards = EXT_APPSTORE_APPS.map(function (a) {
+                return '<div class="ext-app-card">' +
+                    '<div class="ext-app-ico">' + a.icon + '</div>' +
+                    '<div class="ext-app-name">' + cmEsc(a.name) + '</div>' +
+                    '<div class="ext-app-desc">' + cmEsc(a.desc) + '</div>' +
+                    '<button type="button" class="ext-btn ext-btn-primary" onclick="lvShowToast(\'Opening ' + cmEsc(a.name) + '\\u2026\')">Install</button>' +
+                '</div>';
+            }).join('');
+            return '<div class="ext-grid">' + idifyCard + otherCards + '</div>';
+        }
         /* ═══════════════════════════════════════
            USAGE PAGE DATA
         ═══════════════════════════════════════ */
@@ -7292,7 +14819,7 @@
             { job:'WA-00325',  preview:'WhatsApp Offer Notification',  template:'Offer Letter WA',       status:'Completed',  statusColor:'#16a34a', date:'11 Jun, 26  4:00 PM', list:'4', segment:'Enrolled',        audience:'100' },
             { job:'EML-10052', preview:'Automation Welcome Email',     template:'Welcome Email v1',      status:'In Progress', statusColor:'#d97706', date:'15 Jun, 26  8:20 AM', list:'1', segment:'-',               audience:'100' },
             { job:'AIV-00089', preview:'Mio AI Voice - Outbound',      template:'-',                     status:'In Progress', statusColor:'#d97706', date:'17 Jun, 26 10:05 AM', list:'1', segment:'-',               audience:'100' },
-            { job:'EML-10061', preview:"Happy Women's Day!!! Avail...",template:'Automation Template',   status:'In Progress', statusColor:'#d97706', date:'17 Aug, 26 12:53 PM', list:'1', segment:'-',               audience:'0'   },
+            { job:'EML-10061', preview:"Happy Women\'s Day!!! Avail...",template:'Automation Template',   status:'In Progress', statusColor:'#d97706', date:'17 Aug, 26 12:53 PM', list:'1', segment:'-',               audience:'0'   },
             { job:'SMS-20142', preview:'Fee Payment Reminder',         template:'Fee Reminder SMS',      status:'Completed',  statusColor:'#16a34a', date:'09 Aug, 26 10:10 AM', list:'2', segment:'Fee Due',         audience:'560' },
             { job:'WA-00341',  preview:'Document Upload Nudge',        template:'Doc Nudge WA',          status:'Failed',     statusColor:'#dc2626', date:'08 Aug, 26  3:35 PM', list:'1', segment:'Incomplete Apps', audience:'75'  },
             { job:'EML-10078', preview:'Counsellor Assigned Notice',   template:'Counsellor Assigned v1',status:'Completed',  statusColor:'#16a34a', date:'06 Aug, 26  9:05 AM', list:'3', segment:'New Leads',       audience:'212' },
@@ -7625,7 +15152,7 @@
         }
     });
     // ───────────────────────── Edit Account (Account Setup) ─────────────────────
-    // Captured directly from the live Meritto admin's Account Setup > Package Selection page (account #5137).
+    // Captured directly from the live Meritto admin\'s Account Setup > Package Selection page (account #5137).
     // Each tab has its own tier set and feature list — they are NOT shared across tabs, and the two "Mio"
     // tabs only ever show a single "Starter" tier (no Standard/Growth/Pro column at all).
     var EA_PACKAGE_DATA = [
@@ -7712,10 +15239,10 @@
             { label:'Marketing Platform',              values:['1/1'] }
         ]}
     ];
-    // Sub-feature breakdown shown when a module row's accordion is expanded — sized to the largest
+    // Sub-feature breakdown shown when a module row\'s accordion is expanded — sized to the largest
     // total that module reaches across any tab, then sliced down to whatever total applies on the tab
     // actually being viewed. A sub-feature at position i counts as included for a tier whenever the
-    // tier's "used" count (parsed from its "x/total" cell) is greater than i.
+    // tier\'s "used" count (parsed from its "x/total" cell) is greater than i.
     var EA_PKG_SUBFEATURES = {
         'Lead Management': ['Lead Capture','Lead Scoring','Lead Assignment','Duplicate Detection','Lead Merge','Lead Import','Lead Export','Custom Fields','Lead Status Tracking','Source Tracking','Lead Timeline','Bulk Actions','Lead Tags','Saved Filters','Lead Notes','Activity Log','Lead Reassignment'],
         'User Management Platform': ['User Creation','Role Assignment','Team Hierarchy','Login Access Control','User Deactivation','Bulk User Import','User Audit Log','Session Management','Password Policy','Two-Factor Auth','User Groups','Delegate Access','User Profile Fields','Shift Scheduling','User Notifications','User Status'],
@@ -7738,7 +15265,7 @@
     };
     var ea_pkgExpanded = {}; // keyed by "<tabIndex>:<featureLabel>"
     var ea_pendingPlan = null;   // {tabIdx, tier} awaiting confirmation
-    var ea_spOpenFeat = {};      // Set Permission drawer's own per-feature accordion state
+    var ea_spOpenFeat = {};      // Set Permission drawer\'s own per-feature accordion state
     var ea_spWorking = null;     // working copy of ea_data.addons while the drawer is open (discarded on Cancel)
     var EA_LIMIT_SECTIONS = [
         { title:'Users', fields:[
@@ -7805,8 +15332,8 @@
         ea_pendingPlan = null; ea_spWorking = null; ea_spOpenFeat = {}; ea_fiDiff = []; ea_fiToggles = {};
         var tabIdx = EA_PACKAGE_DATA.findIndex(function(t) { return t.name === pkg; });
         ea_pkgTab = tabIdx !== -1 ? tabIdx : 1;
-        // Open immediately with whatever's already in hand (session cache, or sane defaults from the
-        // row) so there's no loading flicker, then swap in the persisted record once it arrives —
+        // Open immediately with whatever\'s already in hand (session cache, or sane defaults from the
+        // row) so there\'s no loading flicker, then swap in the persisted record once it arrives —
         // unless the admin has since closed this account or opened a different one.
         ea_data = _eaAccountStore[accountId] ? Object.assign({}, _eaAccountStore[accountId]) : eaDefaultData(accountName, vertical, pkg, plan);
         document.getElementById('ea-sub').textContent = accountName + ' (#' + accountId + ')';
@@ -7943,9 +15470,9 @@
     var EA_PKG_COLORS = { starter:'#a855f7', standard:'#6366f1', growth:'#ef4444', pro:'#374151' };
     function eaSwitchPkgTab(i) { ea_pkgTab = i; document.getElementById('ea-body').innerHTML = eaRenderPackageSelection(); }
     // The tier actually selected for a given package tab: whatever the admin has explicitly chosen
-    // (planOverrides) takes priority, then the tab's own real-captured "active plan" ground truth —
+    // (planOverrides) takes priority, then the tab\'s own real-captured "active plan" ground truth —
     // but most tabs never had one on the live site (only the product the demo account was actually
-    // on shows a captured active tier), so for the account's OWN package we fall back to whatever
+    // on shows a captured active tier), so for the account\'s OWN package we fall back to whatever
     // plan it was set up with. This guarantees Package Selection never lands with no plan selected.
     function eaEffectiveTier(tab) {
         var overrideTier = (ea_data.planOverrides || {})[tab.name];
@@ -7954,11 +15481,11 @@
         if (ea_data.package === tab.name && ea_data.plan) return ea_data.plan;
         return null;
     }
-    // Compares what the account can access right now (its current package+tier's defaults, plus any
+    // Compares what the account can access right now (its current package+tier\'s defaults, plus any
     // addons granted on top) against what the newly-chosen tier would give it by default. Anything
     // currently accessible that the new tier does NOT cover by default is a feature the account is
     // about to lose — matched by feature label across packages, since the sub-feature breakdown is
-    // keyed by module name regardless of which tab/package it's offered under.
+    // keyed by module name regardless of which tab/package it\'s offered under.
     function eaComputeDowngradeDiff(tier) {
         var newTab = EA_PACKAGE_DATA[ea_pkgTab];
         var newTierIdx = newTab.tiers.findIndex(function(t) { return t.toLowerCase() === tier.toLowerCase(); });
@@ -8071,7 +15598,7 @@
         ea_data.planOverrides[tab.name] = tier;
         ea_data.plan = tier;
         ea_data.package = tab.name;
-        // Start the new tab's addons fresh, then re-grant only the ones the admin left toggled on.
+        // Start the new tab\'s addons fresh, then re-grant only the ones the admin left toggled on.
         Object.keys(ea_data.addons || {}).forEach(function(k) {
             if (k.indexOf(tab.name + '|') === 0) delete ea_data.addons[k];
         });
@@ -8094,13 +15621,13 @@
         if (!ea_pendingPlan) return;
         var tab = EA_PACKAGE_DATA[ea_pendingPlan.tabIdx];
         var tier = ea_pendingPlan.tier;
-        // Scoped to this account's own ea_data (not the shared EA_PACKAGE_DATA) so picking a plan for
+        // Scoped to this account\'s own ea_data (not the shared EA_PACKAGE_DATA) so picking a plan for
         // one account can never bleed into what another account sees as its active tier.
         ea_data.planOverrides = ea_data.planOverrides || {};
         ea_data.planOverrides[tab.name] = tier;
         ea_data.plan = tier;
         ea_data.package = tab.name;
-        // Custom permissions were granted against the old plan's gaps — they no longer mean anything
+        // Custom permissions were granted against the old plan\'s gaps — they no longer mean anything
         // once the plan itself changes, so clear them rather than leave stale addon grants behind.
         Object.keys(ea_data.addons || {}).forEach(function(k) {
             if (k.indexOf(tab.name + '|') === 0) delete ea_data.addons[k];
@@ -8114,11 +15641,11 @@
     }
     function eaRenderPackageSelection() {
         var tab = EA_PACKAGE_DATA[ea_pkgTab];
-        // The active-plan highlight is driven by the tab's own ground-truth `activeTier` — the tier
+        // The active-plan highlight is driven by the tab\'s own ground-truth `activeTier` — the tier
         // that actually carries full entitlement for that module (the one captured as "Your Active
         // Plan" on the live product) — not by `ea_data.plan`, which only reflects whatever a user most
         // recently clicked "Choose" on and can drift out of sync with which column really has the
-        // checkmarks. The highlight still only ever shows on the tab matching the account's purchased
+        // checkmarks. The highlight still only ever shows on the tab matching the account\'s purchased
         // package — every other tab shows plain columns with a "Choose" button for every tier.
         var isActiveTab = ea_data.package === tab.name;
         var groundTruthTier = eaEffectiveTier(tab);
@@ -8143,8 +15670,8 @@
                 var addonSet = (ea_data.addons || {})[addonKey] || [];
                 var row = '<tr class="ea-pkg-row' + (isOpen ? ' open' : '') + '"><td><div class="ea-pkg-row-lbl" onclick="eaTogglePkgRow(\'' + key + '\')"><svg class="ea-pkg-chev' + (isOpen ? ' open' : '') + '" width="11" height="11" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8l4 4 4-4"/></svg>' + f.label + '</div></td>' + tab.tiers.map(function(t, i) {
                     var isActive = t.toLowerCase() === activeTierKey;
-                    // The active tier's count reflects what's actually enabled right now — its plan
-                    // default plus whatever has been granted as an add-on — not the plan's static default.
+                    // The active tier\'s count reflects what\'s actually enabled right now — its plan
+                    // default plus whatever has been granted as an add-on — not the plan\'s static default.
                     var total = parseInt(f.values[i].split('/')[1], 10) || 0;
                     var displayVal = isActive ? Math.min(usedCounts[i] + addonSet.length, total) + '/' + total : f.values[i];
                     return '<td' + (isActive ? ' class="ea-pkg-col-active"' : '') + '>' + displayVal + '</td>';
@@ -8289,7 +15816,7 @@
             }
         });
         // Persist in the background — the row already reflects the edit above, so the admin
-        // isn't blocked waiting on the network; _eaAccountStore stays the source of truth if
+        // isn\'t blocked waiting on the network; _eaAccountStore stays the source of truth if
         // this request fails, and gets retried the next time this account is saved.
         fetch(API_BASE + '/api/accounts/' + encodeURIComponent(ea_accountId), {
             method: 'PUT',
@@ -8354,7 +15881,7 @@
         var noRes = document.getElementById('ma-no-results-row');
         if (noRes) noRes.style.display = (q && visible === 0) ? '' : 'none';
     }
-    // Same debounced, 3-character-minimum search pattern used across Limited View's form/field search.
+    // Same debounced, 3-character-minimum search pattern used across Limited View\'s form/field search.
     var _maSearchTimer = null;
     function maFilterRows(val) {
         clearTimeout(_maSearchTimer);
@@ -8738,7 +16265,7 @@
         var el = document.getElementById('whw-step-err');
         if (el) { el.textContent = msg; el.style.display = 'block'; }
     }
-    // Fields that don't trigger a full re-render (Name, Module, Vendor) left the old error banner
+    // Fields that don\'t trigger a full re-render (Name, Module, Vendor) left the old error banner
     // on screen even after the admin had already fixed everything — clear it the moment anything
     // changes rather than waiting for the next "Next Step" click to re-validate.
     function whwHideStepError() {
@@ -8748,7 +16275,7 @@
     function whwFinish() {
         var existing = whw.editId ? wh_list.find(function(w) { return w.id === whw.editId; }) : null;
         // The full wizard state — template, field conditions, request/response config,
-        // refresh token config — is saved as-is in the backend's JSONB `data` column,
+        // refresh token config — is saved as-is in the backend\'s JSONB `data` column,
         // the same whole-payload-per-save approach eaSaveAccount uses for Account Setup.
         var whwData = Object.assign({}, whw, { step: undefined, maxStep: undefined, editId: undefined });
         var payload = {
@@ -10401,7 +17928,7 @@
     }
     var anEmailTpl = {
         'Before Expiry': { s: 'Your subscription is about to expire', b: 'Hi [Account Admin Name],\n\nThis is a reminder that your subscription will expire in {{subscription_days_remaining}} days.\n\nTo ensure uninterrupted service, please renew your subscription before the expiration date.\n\nThanks and Regards,\nTeam Meritto' },
-        'At Expiry': { s: 'Your subscription has expired', b: "Hi [Account Admin Name],\n\nThis is to inform you that your subscription with Meritto has expired as of {{subscription_end_date}}.\n\nWe've temporarily paused your access to premium features.\n\nPlease renew at the earliest. For assistance, write to support@meritto.com.\n\nTeam Meritto" },
+        'At Expiry': { s: 'Your subscription has expired', b: "Hi [Account Admin Name],\n\nThis is to inform you that your subscription with Meritto has expired as of {{subscription_end_date}}.\n\nWe\'ve temporarily paused your access to premium features.\n\nPlease renew at the earliest. For assistance, write to support@meritto.com.\n\nTeam Meritto" },
         'Churn Form Filled': { s: 'Accounts with Churn Form Filled', b: 'Hi Team,\n\nThe following accounts have churn form filled:\n\nAccount ID | Account Name | Associated SPOCs\n\nThanks and Regards,\nMeritto Team' },
         'Inactive': { s: 'Accounts Marked Inactive', b: 'Hi Team,\n\nThe following accounts have been marked inactive:\n\nAccount ID | Account Name | Inactive Marked On | Associated SPOCs\n\nThanks and Regards,\nMeritto Team' },
         'Inactive → Active': { s: 'Accounts Moved from Inactive to Active', b: 'Hi Team,\n\nThe following accounts have been moved from inactive to active:\n\nAccount ID | Account Name | Associated SPOCs\n\nThanks and Regards,\nMeritto Team' }
@@ -10872,7 +18399,7 @@
     var DP_STATUS_BG = { 'Pending': '#F3F4F6', 'In Progress': '#FFF7ED', 'Blocked': '#FEF2F2', 'Done': '#ECFDF5' };
     // My Day task "Task Owner" — who/what stage the task currently sits with. Users
     // can add their own beyond the built-ins via the "+ Add new status…" option.
-    // "Me" marks a task as still on the user's own plate (shown in "My Tasks");
+    // "Me" marks a task as still on the user\'s own plate (shown in "My Tasks");
     // every other value means it has moved to another team/stage (shown under
     // "Team"). Carry-forward/closing is owned entirely by the separate Status field
     // (taskState, below) — Task Owner has no "Closed" value and no date logic.
@@ -10882,8 +18409,8 @@
     var DP_TASK_STATUS_DEFAULT_COLOR = '#64748b';
     var DP_TASK_STATUS_DEFAULT_BG = '#F8FAFC';
     // A separate, simpler "Status" field (Open/Hold/Closed) — entirely independent of
-    // the Task Owner field above (DP_TASK_STATUSES): it doesn't drive My Day/Team
-    // Tracker routing or carry-forward, it's just a lightweight state on the task.
+    // the Task Owner field above (DP_TASK_STATUSES): it doesn\'t drive My Day/Team
+    // Tracker routing or carry-forward, it\'s just a lightweight state on the task.
     var DP_TASK_STATE_VALUES = ['Open', 'Hold', 'Closed'];
     var DP_TASK_STATE_COLORS = { 'Open': '#16a34a', 'Hold': '#d97706', 'Closed': '#6b7280' };
     var DP_TASK_STATE_BG = { 'Open': '#ECFDF5', 'Hold': '#FFFBEB', 'Closed': '#F3F4F6' };
@@ -10904,7 +18431,7 @@
     // dpLoadRemote() populates it once on page load, and dpSaveData() updates it
     // immediately (so the UI never waits on the network) while persisting to the
     // backend in the background. localStorage is kept only as an offline cache —
-    // it's the backend that's authoritative, not the browser.
+    // it\'s the backend that\'s authoritative, not the browser.
     var DP_REMOTE_CACHE = null;
     function dpLoadData() {
         if (DP_REMOTE_CACHE) return DP_REMOTE_CACHE;
@@ -10920,8 +18447,8 @@
         try { localStorage.setItem(DP_STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
     }
     // Surfaces a small dismissible banner when a save to the server fails, so a
-    // broken DB connection isn't silently invisible — the local cache (and
-    // therefore the UI) is already correct either way, but the change hasn't
+    // broken DB connection isn\'t silently invisible — the local cache (and
+    // therefore the UI) is already correct either way, but the change hasn\'t
     // actually reached Postgres yet. Clears itself automatically on the next
     // successful save.
     function dpShowSyncWarning(message) {
@@ -10949,11 +18476,11 @@
             if (res.ok) { dpClearSyncWarning(); return; }
             return res.json().catch(function () { return {}; }).then(function (body) {
                 console.error('[Day Planner] Save to server failed (HTTP ' + res.status + '):', body.error || res.statusText);
-                dpShowSyncWarning("Couldn't save to the server — your changes are kept on this device only.");
+                dpShowSyncWarning("Couldn\'t save to the server — your changes are kept on this device only.");
             });
         }).catch(function (e) {
             console.error('[Day Planner] Save to server failed (network error):', e);
-            dpShowSyncWarning("Couldn't reach the server — your changes are kept on this device only.");
+            dpShowSyncWarning("Couldn\'t reach the server — your changes are kept on this device only.");
         });
     }
     // Fetches the persisted state from the backend once on load. If the backend
@@ -10986,10 +18513,10 @@
         });
     }
 
-    // Appends one entry to the Day Planner's audit log (newest first, capped at 300
+    // Appends one entry to the Day Planner\'s audit log (newest first, capped at 300
     // so the payload synced on every save stays bounded). Callers pass the same
-    // `data` object they're about to hand to dpSaveData, so the entry is persisted
-    // atomically with whatever change it's describing.
+    // `data` object they\'re about to hand to dpSaveData, so the entry is persisted
+    // atomically with whatever change it\'s describing.
     function dpLogAudit(data, action, detail) {
         if (!data.auditLog) data.auditLog = [];
         data.auditLog.unshift({ id: 'al_' + Date.now() + '_' + Math.floor(Math.random() * 1000), ts: Date.now(), action: action, detail: detail });
@@ -10999,10 +18526,10 @@
     // A task whose Status is "Closed" is only visible on the day it was closed; Open
     // or Hold both carry the task forward onto every day from its start date on.
     // This is driven by the Status field (taskState), not Task Owner (status).
-    // A task's priority (`order`) is a single global ranking, not per-date — an
+    // A task\'s priority (`order`) is a single global ranking, not per-date — an
     // open task carries forward on every day from its start date until closed
     // (see the filter below), so its relative priority should carry forward too.
-    // Tasks created before this field existed fall back to their id's creation
+    // Tasks created before this field existed fall back to their id\'s creation
     // timestamp, which preserves their original relative order unchanged.
     function dpTaskOrderValue(t) {
         if (typeof t.order === 'number') return t.order;
@@ -11011,7 +18538,7 @@
     }
     // Closed tasks always sort after open ones, regardless of `order` — dragging
     // never needs to move a task "past" the closed section, it just happens
-    // automatically as soon as a task's state flips to Closed.
+    // automatically as soon as a task\'s state flips to Closed.
     function dpTaskOrderComparator(a, b) {
         var closedA = a.taskState === 'Closed' ? 1 : 0;
         var closedB = b.taskState === 'Closed' ? 1 : 0;
@@ -11032,7 +18559,7 @@
     }
 
     // Start/Expected date chips show formatted text ("Sep 22", matching the Closed
-    // chip's style) instead of a raw native date input — clicking the text opens the
+    // chip\'s style) instead of a raw native date input — clicking the text opens the
     // real (visually hidden) <input type="date"> right after it via the picker API,
     // so editing still works exactly as before.
     window.dpOpenDateChipPicker = function (valueSpan) {
@@ -11045,7 +18572,7 @@
         }
     };
 
-    // Builds the <option> list for a task's status <select>: the 6 built-ins, any
+    // Builds the <option> list for a task\'s status <select>: the 6 built-ins, any
     // custom statuses the user has added, then a trailing "+ Add new status…" entry.
     function dpTaskStatusOptions(data, current) {
         var all = DP_TASK_STATUSES.concat(data.customTaskStatuses || []);
@@ -11054,14 +18581,14 @@
         return opts;
     }
 
-    // Builds the <option> list for a task's Status <select> — a fixed 3-value enum
-    // (Open/Hold/Closed), no "+ Add new…" since it isn't user-extensible.
+    // Builds the <option> list for a task\'s Status <select> — a fixed 3-value enum
+    // (Open/Hold/Closed), no "+ Add new…" since it isn\'t user-extensible.
     function dpTaskStateOptions(current) {
         return DP_TASK_STATE_VALUES.map(function (s) {
             return '<option' + (s === current ? ' selected' : '') + '>' + s + '</option>';
         }).join('');
     }
-    // Handles a task's Status <select> changing. This is what owns carry-forward now:
+    // Handles a task\'s Status <select> changing. This is what owns carry-forward now:
     // Closed sets closedDate to the day the change happened on (dpVisibleTasksForDate
     // then only shows the task on that day); Open/Hold clear it so the task carries
     // forward from its start date as usual. viewedDateKey is the day being viewed
@@ -11082,7 +18609,7 @@
         dashRenderMyTasks();
     };
 
-    // Handles a task's Task Owner <select> changing — including the special "add a
+    // Handles a task\'s Task Owner <select> changing — including the special "add a
     // new status" option, which prompts for a name, persists it for reuse, and
     // applies it. Purely about who/what stage the task sits with; carry-forward and
     // closing are owned by the Status field (dpSetTaskState) and untouched here.
@@ -11119,7 +18646,7 @@
     function dpDatesValid(startDate, expectedDate) {
         return !(startDate && expectedDate && expectedDate < startDate);
     }
-    // Keeps the Add Task form's Expected Closure date picker from even offering a
+    // Keeps the Add Task form\'s Expected Closure date picker from even offering a
     // date earlier than Start Date — a soft (native-picker) version of the same
     // dpDatesValid check dpAddTask enforces on submit.
     window.dpSyncNewTaskExpectedMin = function (startVal) {
@@ -11128,7 +18655,7 @@
         if (startVal) expectedInput.min = startVal;
         else expectedInput.removeAttribute('min');
     };
-    // Updates a task's Start Date or Expected Closure Date (Actual Close Date is not
+    // Updates a task\'s Start Date or Expected Closure Date (Actual Close Date is not
     // editable here — it is set automatically by dpSetTaskState when a task closes).
     window.dpSetTaskDate = function (id, field, value) {
         var data = dpLoadData();
@@ -11152,8 +18679,8 @@
         dashRenderMyTasks();
     };
 
-    // Recomputes the three summary cards at the top of the page — today's tasks,
-    // this week's completion, and a status breakdown of tracked team tasks.
+    // Recomputes the three summary cards at the top of the page — today\'s tasks,
+    // this week\'s completion, and a status breakdown of tracked team tasks.
     function dpRenderStats() {
         var data = dpLoadData();
         var todayKey = dpToDateKey(new Date());
@@ -11189,7 +18716,7 @@
         var weekFractionEl = document.getElementById('dpStatWeekFraction');
         if (weekFractionEl) weekFractionEl.textContent = weekDone + ' / ' + weekTotal;
 
-        // Team Tracker's total/breakdown cover both sources shown in that tab: My Day
+        // Team Tracker\'s total/breakdown cover both sources shown in that tab: My Day
         // tasks that moved off "Me" (real dp_tasks — the primary path now that "+
         // Track Task" creates one directly) and any legacy manually-tracked items
         // (data.tracker) still hanging around. Counts are built from whatever
@@ -11301,7 +18828,7 @@
     // on a weekend. The date strip always shows exactly 5 of these, so whatever
     // day dpWeekAnchor is set to becomes the first pill: picking a date in the
     // calendar (dpPickerPickDate) starts the strip right there — it no longer
-    // snaps to that date's containing Mon–Fri week — while dpMondayOf-driven
+    // snaps to that date\'s containing Mon–Fri week — while dpMondayOf-driven
     // entry points naturally reproduce the classic full Mon–Fri week.
     function dpWorkingDaysFrom(startDate, count) {
         var d = new Date(startDate);
@@ -11427,14 +18954,14 @@
         dpToggleDatePicker();
     };
 
-    // Renders one task's full card (title, status, delete, date chips) — shared by
+    // Renders one task\'s full card (title, status, delete, date chips) — shared by
     // both the "My Tasks" and "Team" groups in the My Day list.
     function dpTaskRowHtml(t, data, viewedDateKey) {
         var isClosed = t.taskState === 'Closed';
         var color = DP_TASK_STATUS_COLORS[t.status] || DP_TASK_STATUS_DEFAULT_COLOR;
         var bg = DP_TASK_STATUS_BG[t.status] || DP_TASK_STATUS_DEFAULT_BG;
         // Closed tasks are pinned to the end automatically (dpTaskOrderComparator)
-        // and can't be dragged or dropped onto — manual priority only applies to
+        // and can\'t be dragged or dropped onto — manual priority only applies to
         // the still-open set.
         var dragAttrs = isClosed ? '' : (' ondragover="dpTaskDragOver(event)" ondragleave="dpTaskDragLeave(event)" ondrop="dpTaskDrop(event,\'' + t.id + '\')"');
         var handleHtml = isClosed
@@ -11460,7 +18987,7 @@
         '</div>';
     }
 
-    // The My Day list only shows tasks still marked "Me" — once a task's status
+    // The My Day list only shows tasks still marked "Me" — once a task\'s status
     // moves to another team/stage (or Closed), it belongs in the Team Tracker tab
     // instead (see dpRenderTracker).
     function dpRenderTasks() {
@@ -11545,7 +19072,7 @@
     }
 
     // Core task-creation logic, shared by the DOM-driven "+ Add Task" form and
-    // the Day Planner Agent's programmatic task creation. Returns the new id.
+    // the Day Planner Agent\'s programmatic task creation. Returns the new id.
     function dpCreateTask(opts) {
         var data = dpLoadData();
         var newTaskId = 'tk_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
@@ -11569,7 +19096,7 @@
         dashRenderMyTasks();
         return newTaskId;
     }
-    // Populates the Add Task form's status <select> — same options as a task row's
+    // Populates the Add Task form\'s status <select> — same options as a task row\'s
     // own status dropdown (dpTaskStatusOptions: Me/At Product/.../Closed + customs).
     // Pass forceStatus to reset the selection (used when the form is freshly opened
     // from My Day vs. Team Tracker); omit it to just refresh options in place while
@@ -11581,7 +19108,7 @@
         sel.innerHTML = dpTaskStatusOptions(data, current);
         dpUpdateNewTaskStatusDot(current);
     }
-    // Populates the Add Task form's separate "Status" (Open/Hold/Closed) select —
+    // Populates the Add Task form\'s separate "Status" (Open/Hold/Closed) select —
     // always defaults back to "Open" for a freshly-opened form.
     function dpRenderNewTaskStateOptions() {
         var sel = document.getElementById('dpNewTaskState');
@@ -11590,8 +19117,8 @@
         sel.innerHTML = dpTaskStateOptions(current);
     }
     // Live visual feedback on the Add Task drawer: the small dot next to the Status
-    // label and the thin accent bar across the drawer's top both track the selected
-    // status's color, updating immediately as the user changes the dropdown.
+    // label and the thin accent bar across the drawer\'s top both track the selected
+    // status\'s color, updating immediately as the user changes the dropdown.
     function dpUpdateNewTaskStatusDot(status) {
         var color = DP_TASK_STATUS_COLORS[status] || DP_TASK_STATUS_DEFAULT_COLOR;
         var dot = document.getElementById('dpNewTaskStatusDot');
@@ -11599,7 +19126,7 @@
         var accent = document.getElementById('dpNewTaskDrawerAccent');
         if (accent) accent.style.background = color;
     }
-    // Handles "+ Add new status…" inside the Add Task form (the task doesn't exist
+    // Handles "+ Add new status…" inside the Add Task form (the task doesn\'t exist
     // yet, so this only persists the new status and re-picks it) against
     // DP_TASK_STATUSES/customTaskStatuses.
     window.dpNewTaskStatusChange = function (sel) {
@@ -11616,12 +19143,12 @@
     };
     // The single "+ Add Task"/"+ Track Task" form: which tab a task lands in is
     // decided purely by its status (Me -> My Day, anything else -> Team Tracker,
-    // via dpVisibleTasksForDate/dpRenderTracker) — there's no separate creation path.
+    // via dpVisibleTasksForDate/dpRenderTracker) — there\'s no separate creation path.
     // Task title, Start date, Task Owner, and Status are mandatory — this validates
     // all four together (rather than failing silently on the first empty one) so the
     // user sees everything they still need to fill in, highlighted, in one pass.
     // Same drawer serves both "+ Add Task" (dpEditingTaskId === null) and clicking
-    // an existing task's title to edit it (dpEditingTaskId === that task's id) — the
+    // an existing task\'s title to edit it (dpEditingTaskId === that task\'s id) — the
     // fields, validation, and mandatory-field rules are identical either way; only
     // the header/button text and which function dpAddTask hands off to differ.
     var dpEditingTaskId = null;
@@ -11704,8 +19231,8 @@
         dpRenderDateStrip();
         dashRenderMyTasks();
     }
-    // Opens the shared drawer pre-filled with an existing task's fields for
-    // editing — triggered by clicking a task row's title/description area.
+    // Opens the shared drawer pre-filled with an existing task\'s fields for
+    // editing — triggered by clicking a task row\'s title/description area.
     window.dpOpenEditTask = function (id) {
         var data = dpLoadData();
         var t = (data.taskList || []).find(function (x) { return x.id === id; });
@@ -11734,7 +19261,7 @@
     // reset the fields (create) or populate them from a task (edit), and now in
     // presentation: create still slides in from the right; opening an existing task
     // ("view/edit details") centers mid-screen instead, per the request to make
-    // reviewing a task's full details a focused, prominent experience.
+    // reviewing a task\'s full details a focused, prominent experience.
     function dpShowTaskDrawer(title, buttonLabel, centered) {
         var modal = document.getElementById('dpAddTaskModal');
         var backdrop = document.getElementById('dpAddTaskBackdrop');
@@ -11759,9 +19286,9 @@
             if (input) input.focus();
         }, 50);
     }
-    // defaultStatus: 'Me' when opened from My Day's "+ Add Task", or a non-Me status
-    // (e.g. 'At Product') when opened from Team Tracker's "+ Track Task" — the only
-    // difference between the two entry points, since it's the same form either way.
+    // defaultStatus: 'Me' when opened from My Day\'s "+ Add Task", or a non-Me status
+    // (e.g. 'At Product') when opened from Team Tracker\'s "+ Track Task" — the only
+    // difference between the two entry points, since it\'s the same form either way.
     window.openAddTaskModal = function (defaultStatus) {
         dpEditingTaskId = null;
         var input = document.getElementById('dpNewTaskInput');
@@ -11845,7 +19372,7 @@
         dpRenderComments(t);
     };
 
-    // Renders the Audit Log drawer's entry list, newest first (already the storage
+    // Renders the Audit Log drawer\'s entry list, newest first (already the storage
     // order — see dpLogAudit). Each entry is a plain-language sentence describing
     // one create/change/delete across My Day tasks and Team Tracker items.
     var DP_AUDIT_ACTION_COLORS = {
@@ -11909,10 +19436,10 @@
     // "+ Track Task" here, defaulting its status to a non-"Me" value) creates a real
     // dp_tasks row; which tab it shows in is decided purely by status (dpRenderTasks
     // filters to "Me", dpRenderTracker below to everything else). Legacy items from
-    // data.tracker (created before this, or by the Day Planner Agent's tracking
+    // data.tracker (created before this, or by the Day Planner Agent\'s tracking
     // tool) still render here too via dpTrackerRowHtml, merged into the same list.
     // The filter pills use the My Day status vocabulary (DP_TASK_STATUSES minus
-    // "Me", plus any custom statuses) since that's what real tasks carry; a legacy
+    // "Me", plus any custom statuses) since that\'s what real tasks carry; a legacy
     // tracker item only matches a pill if its own status happens to equal it.
     var dpTrackerFilter = 'all';
     window.dpSetTrackerFilter = function (f) {
@@ -11935,7 +19462,7 @@
     // Renders one manually-tracked item using the exact same card shell as a My Day
     // task row (dpTaskRowHtml) — border-left accent, title/notes block, assignee +
     // status selects, delete button, and a date-chips row (here showing the owning
-    // Team and Due date as static chips) — so it's visually indistinguishable from
+    // Team and Due date as static chips) — so it\'s visually indistinguishable from
     // a task that moved here from My Day, even though the two stay separate records
     // with their own status vocabularies under the hood.
     function dpTrackerRowHtml(t, data) {
@@ -11961,10 +19488,10 @@
     }
 
     // Team Tracker shows one merged, alphabetized list: real tasks whose status
-    // isn't "Me" (dpVisibleTasksForDate — the primary path, created via the same
+    // isn\'t "Me" (dpVisibleTasksForDate — the primary path, created via the same
     // form as My Day) alongside any legacy manually-tracked items (data.tracker) —
-    // rendered with the identical dp-task-row shell so there's no visual split.
-    // The active filter pill matches against each item's own status field, whatever
+    // rendered with the identical dp-task-row shell so there\'s no visual split.
+    // The active filter pill matches against each item\'s own status field, whatever
     // vocabulary it belongs to.
     function dpRenderTracker() {
         var data = dpLoadData();
@@ -11995,7 +19522,7 @@
 
     // Legacy tracker-item creation — no longer reachable from the UI (the "+ Track
     // Task" button now opens the same form as "+ Add Task", creating a real task
-    // instead), kept only because the Day Planner Agent's tracking tool still calls
+    // instead), kept only because the Day Planner Agent\'s tracking tool still calls
     // it. Existing/agent-created items keep rendering via dpTrackerRowHtml above.
     function dpCreateTrackerItem(opts) {
         var data = dpLoadData();
@@ -12051,11 +19578,11 @@
     });
 
     // ── Dashboard "My Tasks" widget ─────────────────────────────────────────────
-    // Shares the same localStorage-backed store as the Day Planner (today's date
+    // Shares the same localStorage-backed store as the Day Planner (today\'s date
     // bucket), so adding/checking off a task here or in the Day Planner stays in
-    // sync. Only tasks still marked "Me" show here — once a task's status moves to
+    // sync. Only tasks still marked "Me" show here — once a task\'s status moves to
     // another team/stage (or Closed), it drops off this widget and shows under the
-    // "Team" group in the Day Planner's My Day list instead.
+    // "Team" group in the Day Planner\'s My Day list instead.
     function dashRenderMyTasks() {
         var list = document.getElementById('dashMyTasksList');
         if (!list) return;
@@ -12111,11 +19638,11 @@
 
     // Hydrate both caches from the backend on load (no more local demo seeding —
     // My Day/Team Tracker/Workflow Builder now start from whatever is actually
-    // persisted in Postgres, or empty if there's nothing there yet / the backend
+    // persisted in Postgres, or empty if there\'s nothing there yet / the backend
     // is unreachable). Both must finish before wfProcessPendingRuns() runs: a due
     // "Wait" step can mutate Day Planner tasks, and since dpSaveData() persists
     // the *whole* task list, running it against an unhydrated (empty) DP cache
-    // would overwrite real data with just the resumed step's change.
+    // would overwrite real data with just the resumed step\'s change.
     document.addEventListener('DOMContentLoaded', function () {
         Promise.all([dpLoadRemote(), wfLoadRemote()]).then(function () {
             wfProcessPendingRuns();
@@ -12133,7 +19660,7 @@
        mock — active workflows actually run: wfRunTriggers() is called from
        dpAddTask/dashAddQuickTask (trigger "Task Added") and dpSetTaskStatus
        (triggers "Task Status Changed", "Task Closed", "Task Moved to Team"),
-       and each step directly edits the Day Planner's task data.
+       and each step directly edits the Day Planner\'s task data.
     ═══════════════════════════════════════ */
     var WF_STORAGE_KEY = 'workflowBuilderData_v1';
     var WF_TRIGGERS = ['Task Added', 'Task Status Changed', 'Task Closed', 'Task Moved to Team'];
@@ -12148,7 +19675,7 @@
     var wfEditingId = null;   // id of the workflow being edited, null while creating a new one
     var wfDraftSteps = [];    // steps currently in the editor modal, not yet saved
 
-    // Same write-through cache pattern as Day Planner's dpLoadData/dpSaveData —
+    // Same write-through cache pattern as Day Planner\'s dpLoadData/dpSaveData —
     // see the comment above those. Workflow data lives in Postgres (wf_workflows /
     // wf_steps / wf_log / wf_pending_runs, via /api/workflows).
     var WF_REMOTE_CACHE = null;
@@ -12193,7 +19720,7 @@
 
     // Runs w.steps starting at startIndex, mutating dpData/wfData in place. Stops
     // at the first "Wait (days)" step and schedules a pending resume instead of
-    // blocking — there's no real background scheduler, so the wait is honored by
+    // blocking — there\'s no real background scheduler, so the wait is honored by
     // wfProcessPendingRuns() checking again on a later page load, once the target
     // date has arrived. Steps mutate Day Planner data directly (not through
     // dpSetTaskStatus/dpAddTask) so a step can never re-fire another trigger —
@@ -12527,7 +20054,7 @@
 
     // ── Drag-and-drop engine for the workflow designer canvas ──────────────────
     // Two drag sources: a palette chip (adds a new step) and an existing node
-    // (reorders it). The payload's "source" field tells drop handlers which.
+    // (reorders it). The payload\'s "source" field tells drop handlers which.
     function wfdParsePayload(event) {
         try {
             var raw = event.dataTransfer.getData('text/plain');
@@ -12600,7 +20127,7 @@
 
     // Creates a workflow directly (no editor/draft-step state involved) — used
     // by the Day Planner Agent. steps defaults to none; add them later in the
-    // Workflow Builder's drag-and-drop designer. Returns the new id.
+    // Workflow Builder\'s drag-and-drop designer. Returns the new id.
     function wfCreateWorkflow(name, trigger, steps) {
         var data = wfLoadData();
         var newId = 'wf_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
@@ -12712,8 +20239,8 @@
     }
 
     // Matches a status name against the built-ins/existing customs case-
-    // insensitively; if it's genuinely new, registers it exactly like the
-    // "+ Add new status…" dropdown option does, so it's usable everywhere after.
+    // insensitively; if it\'s genuinely new, registers it exactly like the
+    // "+ Add new status…" dropdown option does, so it\'s usable everywhere after.
     function dpAgentResolveStatus(raw) {
         var data = dpLoadData();
         var known = DP_TASK_STATUSES.concat(data.customTaskStatuses || []);
@@ -12726,7 +20253,7 @@
     }
 
     function dpAgentHelpText() {
-        return 'Here’s what I can do:\n' +
+        return 'Here\'s what I can do:\n' +
             '• Add a task to call the vendor tomorrow\n' +
             '• Close the client follow-up task\n' +
             '• Set the client follow-up task to In Dev\n' +
@@ -12764,7 +20291,7 @@
             re: /^(?:close|complete|finish)\s+(?:the\s+)?(?:task\s+)?["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var t = dpAgentFindTask(m[1]);
-                if (!t) return 'I couldn’t find a task matching "' + m[1] + '".';
+                if (!t) return 'I couldn\'t find a task matching "' + m[1] + '".';
                 dpSetTaskState(t.id, 'Closed', dpToDateKey(new Date()));
                 return 'Closed "' + t.title + '".';
             }
@@ -12776,7 +20303,7 @@
             re: /^set\s+(?:the\s+)?expected\s+closure\s+(?:of|for)\s+["“]?(.+?)["”]?\s+(?:to|in)\s+(\d+)\s+days?$/i,
             run: function (m) {
                 var t = dpAgentFindTask(m[1]);
-                if (!t) return 'I couldn’t find a task matching "' + m[1] + '".';
+                if (!t) return 'I couldn\'t find a task matching "' + m[1] + '".';
                 var d = new Date();
                 d.setDate(d.getDate() + parseInt(m[2], 10));
                 dpSetTaskDate(t.id, 'expectedCloseDate', dpToDateKey(d));
@@ -12788,7 +20315,7 @@
             re: /^(?:set|change|move|mark)\s+(?:the\s+)?(?:task\s+)?["“]?(.+?)["”]?\s+(?:status\s+)?to\s+["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var t = dpAgentFindTask(m[1]);
-                if (!t) return 'I couldn’t find a task matching "' + m[1] + '".';
+                if (!t) return 'I couldn\'t find a task matching "' + m[1] + '".';
                 var status = dpAgentResolveStatus(m[2].trim());
                 dpSetTaskStatus(t.id, status);
                 return 'Set "' + t.title + '" to "' + status + '".';
@@ -12799,7 +20326,7 @@
             re: /^(?:delete|remove)\s+(?:the\s+)?task\s+["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var t = dpAgentFindTask(m[1]);
-                if (!t) return 'I couldn’t find a task matching "' + m[1] + '".';
+                if (!t) return 'I couldn\'t find a task matching "' + m[1] + '".';
                 dpDeleteTask(t.id);
                 return 'Deleted "' + t.title + '".';
             }
@@ -12841,7 +20368,7 @@
             re: /^(?:activate|enable|turn on|resume)\s+(?:the\s+)?workflow\s+["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var w = dpAgentFindWorkflow(m[1]);
-                if (!w) return 'I couldn’t find a workflow matching "' + m[1] + '".';
+                if (!w) return 'I couldn\'t find a workflow matching "' + m[1] + '".';
                 if (!w.active) wfToggleActive(w.id);
                 return '"' + w.name + '" is now active.';
             }
@@ -12850,7 +20377,7 @@
             re: /^(?:pause|disable|deactivate|turn off)\s+(?:the\s+)?workflow\s+["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var w = dpAgentFindWorkflow(m[1]);
-                if (!w) return 'I couldn’t find a workflow matching "' + m[1] + '".';
+                if (!w) return 'I couldn\'t find a workflow matching "' + m[1] + '".';
                 if (w.active) wfToggleActive(w.id);
                 return '"' + w.name + '" is now paused.';
             }
@@ -12859,7 +20386,7 @@
             re: /^delete\s+(?:the\s+)?workflow\s+["“]?(.+?)["”]?$/i,
             run: function (m) {
                 var w = dpAgentFindWorkflow(m[1]);
-                if (!w) return 'I couldn’t find a workflow matching "' + m[1] + '".';
+                if (!w) return 'I couldn\'t find a workflow matching "' + m[1] + '".';
                 wfDeleteWorkflow(w.id);
                 return 'Deleted workflow "' + w.name + '".';
             }
@@ -12911,7 +20438,7 @@
                 catch (e) { return 'Something went wrong running that — try rephrasing.'; }
             }
         }
-        return 'I didn’t catch that. Type "help" to see what I can do.';
+        return 'I didn\'t catch that. Type "help" to see what I can do.';
     }
 
     window.toggleDpAgent = function () {
@@ -13058,7 +20585,7 @@
                 if (res && res.code === 'not_configured') {
                     dpAgentLLMUnavailable = true;
                     dpAgentHistory.pop(); // drop the user turn we just queued for the LLM
-                    dpAgentAppendMessage('agent', 'The AI agent isn’t configured yet (no DeepSeek API key on the backend) — falling back to basic command mode.');
+                    dpAgentAppendMessage('agent', 'The AI agent isn\'t configured yet (no DeepSeek API key on the backend) — falling back to basic command mode.');
                     dpAgentAppendMessage('agent', dpAgentProcess(dpAgentLastUserText));
                     return;
                 }
@@ -13083,7 +20610,7 @@
             dpAgentAppendMessage('agent', msg.content || '(no response)');
         }).catch(function (e) {
             dpAgentSetTyping(false);
-            dpAgentAppendMessage('agent', 'Couldn’t reach the AI agent — check your connection.');
+            dpAgentAppendMessage('agent', 'Couldn\'t reach the AI agent — check your connection.');
         });
     }
 

@@ -10,3 +10,6 @@ frontend/.claude/
 .wrangler/
 .env
 backend/.env
+
+*.db-shm
+*.db-wal
